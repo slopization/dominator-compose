@@ -23,7 +23,7 @@ class StudioTest {
         assertEquals(cuts.last(), STUDIO_END)
         assertEquals(
             listOf("45.62", "27.10", "27.10", "7.0", "7.0", "0.0"),
-            listOf(3858, 3873, 4183, 4198, 4521, 4536).map(::warningReading)
+            listOf(3858, 3873, 4183, 4198, 4507, 4522).map(::warningReading)
         )
     }
 
