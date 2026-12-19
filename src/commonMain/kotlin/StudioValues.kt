@@ -1,6 +1,7 @@
 package dev.dominator.hud
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
 import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.pow
@@ -24,6 +25,7 @@ import kotlin.math.roundToLong
  * @property areaCode the code under the area level.
  * @property officer the identity card's holder.
  * @property formerOfficer the holder during startup, replaced by [officer] as the mode begins, or null if it is the same one.
+ * @property color the color of the bars around the gauge and of its reading's blinks, or null for the mode's own.
  */
 @Immutable
 data class StudioValues(
@@ -36,7 +38,8 @@ data class StudioValues(
     val area: Int = 2,
     val areaCode: String = "00145A",
     val officer: StudioOfficer = StudioOfficer(),
-    val formerOfficer: StudioOfficer? = null
+    val formerOfficer: StudioOfficer? = null,
+    val color: Color? = null
 ) {
     init {
         require(area in 0..99) { "The area level must be from 0 to 99, not $area" }

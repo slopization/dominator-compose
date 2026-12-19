@@ -1,6 +1,7 @@
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.key.*
 import dev.dominator.hud.*
@@ -18,6 +19,14 @@ class PlaygroundTest {
         for (part in listOf("reading = \"5\\$\\\"\"", "threshold = null", "updates = emptyList()", "officer = StudioMode.Warning.values.officer.copy(name = \"A\")"))
             assertContains(code, part)
         assertFalse("verdict" in code || "formerOfficer" in code)
+    }
+
+    @Test
+    fun colorsAreHex() {
+        assertEquals(Color(0xff3ddc84), colorOf(" #3DDC84"))
+        assertEquals(colorOf("#3ddc84"), colorOf("3DDC84"))
+        for (bad in listOf("", "#12345", "red", "#1234567")) assertNull(colorOf(bad))
+        assertContains(kotlinFor(StudioMode.SG, StudioMode.SG.values.copy(color = Color(0xff3ddc84))), "color = Color(0xFF3DDC84)")
     }
 
     @Test
@@ -54,6 +63,12 @@ class PlaygroundTest {
             assertEquals(before, gauge())
             scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyDown))
             assertNotEquals(before, gauge())
+            // The green swatch recolors the bars.
+            click(1039f, 474f)
+            val painted = picture()
+            File("build/playground-color.png").writeBytes(painted)
+            val ring = ImageIO.read(painted.inputStream()).getRGB(560, 190, 150, 145, null, 0, 150)
+            assertTrue(ring.count { (it shr 8 and 255)-(it shr 16 and 255) > 80 && (it shr 8 and 255)-(it and 255) > 50 } > 300)
         } finally {
             scene.close()
         }

@@ -104,6 +104,11 @@ internal fun Playground() {
                     if (mode == StudioMode.Warning) Entry("Later readings",values.updates,::written,::listed) { edit { copy(updates = it) } }
                     Words("Threshold, empty for none",values.threshold.orEmpty()) { edit { copy(threshold = it.ifBlank { null }) } }
                     Words("Verdict",values.verdict) { edit { copy(verdict = it) } }
+                    // Decomposer's gauge drops its bars as soon as it opens.
+                    if (mode != StudioMode.Decomposer) Entry("Bar color, empty for the mode's own",values.color,::hex,::colorOf,valid = { it.isBlank() || colorOf(it) != null }) { edit { copy(color = it) } }
+                    if (mode != StudioMode.Decomposer) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (each in swatches) Swatch(each,each == values.color) { edit { copy(color = each) } }
+                    }
                     if (mode == StudioMode.Permission) Words("Notice",values.notice) { edit { copy(notice = it) } }
                     Heading("Area")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -133,6 +138,14 @@ internal fun Playground() {
     }
 }
 
+private val swatches = listOf(0xfff5140f, 0xffff8a00, 0xffffd400, 0xff3ddc84, 0xff66f7fa, 0xff3d7bff, 0xffbe0adc, 0xfff4ffff).map(::Color)
+
+/** [s], six hex digits with or without a #, as a color. */
+internal fun colorOf(s: String): Color? =
+    s.trim().removePrefix("#").takeIf { Regex("[0-9a-fA-F]{6}").matches(it) }?.let { Color(0xff000000 or it.toLong(16)) }
+
+private fun hex(color: Color?) = if (color == null) "" else "#%06X".format(color.toArgb() and 0xffffff)
+
 /** How many frames it takes a mode to show everything once. */
 internal fun sequenceLength(mode: StudioMode, values: StudioValues) =
     if (mode == StudioMode.Warning && values.updates.isNotEmpty()) updateFrame(values.updates.lastIndex)+60-mode.start else 420
@@ -156,6 +169,7 @@ internal fun kotlinFor(mode: StudioMode, values: StudioValues): String {
         if (own.updates != values.updates) "updates = ${list(values.updates)}" else "",
         if (own.targets != values.targets) "targets = ${list(values.targets)}" else "",
         changes(Triple("verdict",own.verdict,values.verdict), Triple("notice",own.notice,values.notice)) { quoted("$it") },
+        values.color?.let { "color = Color(0xFF${hex(it).drop(1)})" }.orEmpty(),
         changes(Triple("area",own.area,values.area)) { "$it" },
         changes(Triple("areaCode",own.areaCode,values.areaCode)) { quoted("$it") },
         if (own.officer != values.officer) "officer = ${officer("officer",own.officer,values.officer)}" else "",
@@ -192,26 +206,33 @@ private fun Choice(text: String, chosen: Boolean, act: () -> Unit) {
 }
 
 @Composable
-private fun Words(name: String, value: String, modifier: Modifier = Modifier, change: (String) -> Unit) = Entry(name,value,{ it },{ it },modifier,change)
+private fun Words(name: String, value: String, modifier: Modifier = Modifier, change: (String) -> Unit) = Entry(name,value,{ it },{ it },modifier,change = change)
 
-/** A labelled text field. Text that does not [parse] stays in the field, marked, and changes nothing. */
 @Composable
-private fun <T> Entry(name: String, value: T, format: (T) -> String, parse: (String) -> T?, modifier: Modifier = Modifier, change: (T) -> Unit) {
+private fun Swatch(color: Color, chosen: Boolean, act: () -> Unit) = Box(Modifier.size(26.dp).clip(CircleShape)
+    .border(2.dp,if (chosen) bright else edge,CircleShape).clickable(role = Role.Button,onClick = act)
+    .semantics { contentDescription = hex(color); selected = chosen }.padding(5.dp).background(color,CircleShape))
+
+/** A labelled text field. Text that is not [valid] stays in the field, marked, and changes nothing. */
+@Composable
+private fun <T> Entry(name: String, value: T, format: (T) -> String, parse: (String) -> T?, modifier: Modifier = Modifier,
+                      valid: (String) -> Boolean = { parse(it) != null }, change: (T) -> Unit) {
     var text by remember { mutableStateOf(format(value)) }
-    val parsed = parse(text)
+    val good = valid(text)
     // Something else, such as the slider, may have changed the value.
-    if (parsed != null && parsed != value) text = format(value)
+    if (good && parse(text) != value) text = format(value)
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Column(modifier,Arrangement.spacedBy(4.dp)) {
-        BasicText(name,style = TextStyle(if (parsed == null) wrong else muted,12.sp),maxLines = 1)
+        BasicText(name,style = TextStyle(if (!good) wrong else muted,12.sp),maxLines = 1)
         BasicTextField(text,{ typed ->
             text = typed
-            parse(typed)?.let(change)
+            @Suppress("UNCHECKED_CAST")
+            if (valid(typed)) change(parse(typed) as T)
         },Modifier.fillMaxWidth().semantics { contentDescription = name },textStyle = TextStyle(bright,13.sp),singleLine = true,
             interactionSource = source,cursorBrush = SolidColor(accent)) { field ->
             val shape = RoundedCornerShape(4.dp)
-            Box(Modifier.background(raised,shape).border(1.dp,if (parsed == null) wrong else if (focused) accent else edge,shape).padding(8.dp,7.dp)) { field() }
+            Box(Modifier.background(raised,shape).border(1.dp,if (!good) wrong else if (focused) accent else edge,shape).padding(8.dp,7.dp)) { field() }
         }
     }
 }

@@ -1170,7 +1170,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
     fun gauge(score: String, t: Int, flight: Int, rate: Float) {
         if (flight < -2) return
         val decompose = mode == StudioMode.Decomposer
-        val color = when (mode) {
+        val color = values.color ?: when (mode) {
             StudioMode.Zero -> frost
             StudioMode.Eliminator -> violet
             StudioMode.Permission -> ink
