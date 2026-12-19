@@ -1,0 +1,341 @@
+package dev.dominator.hud
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import kotlin.math.roundToInt
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
+import dev.dominator.resources.*
+import org.jetbrains.compose.resources.Font
+
+private val white = Color(0xfff9f6f0)
+private val teal = Color(0xff28d5de)
+private val pink = Color(0xffff506b)
+private val smoke = Color.Black.copy(.38f)
+
+private enum class Mode(val label: String, val comparison: String) {
+    Locked("SAFETY", "< 100"),
+    Paralyzer("PARALYZER", "≥ 100"),
+    Eliminator("ELIMINATOR", "≥ 300")
+}
+
+// YouTube rhmh3tyEEfs, 36.507–40.274 s. The sample at 40.240 is the last HUD frame.
+internal const val HUD_FRAMES = 113
+internal const val HUD_FPS = 30
+private const val STEP_FRAMES = 66
+private val quickTriggerLabels = listOf("QT-01", "QT-02", "QT-03", "SEARCH", "ANALYSE")
+internal val IDLE_FRAMES = STEP_FRAMES * quickTriggerLabels.size
+
+/** Plays the observed 335.1 sequence, adapting the text for other sample readings. */
+@Composable
+fun DominatorHud(coefficientTenths: Int, modifier: Modifier = Modifier, animate: Boolean = true) {
+    val clock = remember(coefficientTenths, animate) { Animatable(if (animate) 0f else IDLE_FRAMES.toFloat()) }
+    LaunchedEffect(clock) {
+        if (!animate) return@LaunchedEffect
+        clock.animateTo(
+            HUD_FRAMES.toFloat(), tween((HUD_FRAMES * 1000f / HUD_FPS).roundToInt(), easing = LinearEasing)
+        )
+        // Loop the side displays without restarting the verdict or safety release.
+        clock.animateTo(
+            (HUD_FRAMES + IDLE_FRAMES).toFloat(),
+            infiniteRepeatable(tween(IDLE_FRAMES * 1000 / HUD_FPS, easing = LinearEasing))
+        )
+    }
+    HudFrame(coefficientTenths, modifier) { clock.value.toInt() }
+}
+
+// Read the clock in the draw phase so animation doesn't recompose text and fonts.
+@Composable
+internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, frameIndex: () -> Int) {
+    require(coefficientTenths in 0..9999)
+    val value = "${coefficientTenths / 10}.${coefficientTenths % 10}"
+    val mode = when {
+        coefficientTenths < 1000 -> Mode.Locked
+        coefficientTenths < 3000 -> Mode.Paralyzer
+        else -> Mode.Eliminator
+    }
+    val italic = FontFamily(Font(Res.font.robotocondensed))
+    val stencil = FontFamily(Font(Res.font.sairastencilone))
+    val measurer = rememberTextMeasurer(48)
+    Canvas(modifier.fillMaxSize().clipToBounds().graphicsLayer {
+        // The incoming shot dissolves over another camera angle.
+        alpha = ((frameIndex() + 1) / 34f).coerceIn(0f, 1f)
+    }.semantics {
+        contentDescription = "Crime coefficient $value, ${mode.label}"
+    }) {
+        val factor = minOf(size.width / 1920, size.height / 1080)
+        translate(center.x, center.y) {
+            scale(factor, pivot = Offset.Zero) {
+                translate(-960f, -540f) {
+                    clipRect(0f, 0f, 1920f, 1080f) {
+                        val frame = frameIndex()
+                        val hud = Hud(this, measurer, italic, stencil, frame)
+                        hud.periphery()
+                        hud.area()
+                        hud.safety(mode)
+                        hud.reading(value, mode)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private class Hud(
+    scope: DrawScope,
+    private val measurer: TextMeasurer,
+    private val italic: FontFamily,
+    private val stencil: FontFamily,
+    private val frame: Int
+) : DrawScope by scope {
+    // Clip the complete glyph run so earlier letters stay fixed as new ones appear.
+    private fun reveal(text: String, x: Int, y: Int, width: Int, height: Int, fraction: Float,
+                       color: Color = white, face: FontFamily = italic, cursor: Boolean = false) {
+        val end = x + width * fraction.coerceIn(0f, 1f)
+        if (fraction > 0f) clipRect(x - 3f, y - height.toFloat(), end + 1f, y + height.toFloat()) {
+            this@Hud.label(text, x, y, width, height, color, face)
+        }
+        if (cursor && fraction < 1f)
+            drawRect(white, Offset(end, y - height * .45f), Size(height * .38f, height * .9f))
+    }
+
+    // Widths follow the projected lettering in the source rather than font advances.
+    private fun label(s: String, x: Int, y: Int, w: Int, h: Int,
+                      color: Color = white, face: FontFamily = italic) {
+        val layout = measurer.measure(s, TextStyle(
+            fontFamily = face, fontSize = h.sp, fontWeight = FontWeight.Bold,
+            shadow = Shadow(Color.Black.copy(.7f), Offset(2f, 2f), 3f)
+        ), density = Density(1f))
+        translate(x.toFloat(), y.toFloat()) {
+            scale(w.toFloat() / layout.size.width, 1f, Offset.Zero) {
+                drawText(layout, color, Offset(0f, -layout.size.height / 2f))
+            }
+        }
+    }
+
+    private fun polygon(color: Color, vararg points: Int, stroke: Float = 0f) {
+        drawPath(Path().apply {
+            moveTo(points[0].toFloat(), points[1].toFloat())
+            for (i in 2 until points.size step 2) lineTo(points[i].toFloat(), points[i+1].toFloat())
+            close()
+        }, color, style = if (stroke == 0f) Fill else Stroke(stroke))
+    }
+
+    fun periphery() {
+        val faint = white.copy(.09f)
+        val muted = white.copy(.55f)
+        val pivot = Offset(960f, 540f)
+        drawCircle(faint, 853f, pivot, style = Stroke(12f))
+        drawCircle(faint, 730f, pivot, style = Stroke(2f))
+        for (angle in -48..48 step 3) {
+            rotate(angle.toFloat(), pivot) {
+                for (side in listOf(-1f, 1f)) {
+                    drawLine(faint, pivot + Offset(685*side, 0f), pivot + Offset(725*side, 0f), 8f)
+                }
+            }
+        }
+        label("OFF", 145, 40, 43, 25, muted)
+        label("ON", 98, 128, 30, 25, muted)
+        drawCircle(muted, 5f, Offset(83f,128f))
+        polygon(muted, 180,52,197,60,209,89,193,88,177,117,185,129,157,133,140,123,162,116,186,76)
+        polygon(muted, 182,119,197,110,198,93,209,100,205,118,192,125)
+        for (x in listOf(154f,164f)) {
+            val p = Offset(x, 97f - (x-154)*1.6f)
+            drawLine(muted, p, p + Offset(6f,-10f), 7f)
+        }
+        for (side in listOf(1f,-1f)) scale(side,1f,Offset(96f,536f)) {
+            this@Hud.polygon(Color(0xbb089acd), 54,527,63,512,81,503,88,514,79,521,86,527,86,568,71,565,59,556,54,546)
+        }
+        label("SIBYL", 64,580,63,12,teal.copy(.55f),stencil)
+        label("SYSTEM", 64,593,63,11,teal.copy(.55f),stencil)
+        label("SET",212,528,37,26, muted)
+
+        polygon(muted,1920,451,1886,451,1831,491,1861,507,1861,589,1831,605,1886,645,1920,645,1889,605,1889,491)
+        polygon(muted,1848,516,1821,516,1805,536,1805,566,1821,587,1848,587,1833,566,1833,536)
+        polygon(muted,1779,558,1793,558,1807,582,1793,582)
+        quickTrigger()
+        rotate(3f,Offset(1560f,830f)) {
+            this@Hud.polygon(white.copy(.22f),1555,1020,1563,900,1578,885,1578,860,1602,835,1760,835,
+                1782,857,1903,857,1903,1046,1704,1046,1688,1062,1593,1062,stroke=2f)
+            for (y in listOf(858f,984f,1004f)) drawLine(faint,Offset(1584f,y),Offset(1885f,y),2f)
+            this@Hud.label("CRIMINAL INVESTIGATION DEPARTMENT",1588,875,279,18,white.copy(.37f))
+            this@Hud.label("SHINYA KOGAMI",1590,917,102,17,white.copy(.36f))
+            this@Hud.label("ENFORCER",1734,946,145,38,teal.copy(.35f),this@Hud.stencil)
+        }
+    }
+
+    // The clip shows one change at 38.55–39.08 s. Repeat that motion for each row.
+    private fun quickTrigger() {
+        val tick = (frame + 5) % STEP_FRAMES
+        val selected = (frame + 5) / STEP_FRAMES
+        val travel = when (tick) {
+            0 -> .16f
+            1 -> .36f
+            2, 3 -> .58f
+            4 -> .83f
+            else -> 1f
+        }
+        val focusAlpha = when (tick) {
+            62, 65, 6 -> .08f
+            63, 64 -> .45f
+            7, 8 -> 1f
+            else -> .88f
+        }
+        // Signed distance from the large center row. The bottom row wraps behind the chevron.
+        for (row in -3..2) {
+            val text = quickTriggerLabels[(selected + row + 5) % quickTriggerLabels.size]
+            val position = row + 1 - travel
+            val distance = kotlin.math.abs(position)
+            if (distance >= 3f) continue
+            val focus = (1 - distance).coerceAtLeast(0f)
+            val outer = (distance - 1).coerceIn(0f, 1f)
+            val height = (32 + 50 * focus).roundToInt()
+            val width = ((if (text.startsWith("QT")) 76 else text.length * 16) * (1 + 1.28f * focus)).roundToInt()
+            val right = 1750 + 78 * outer
+            val y = 546 - 30 * position.coerceIn(-1f, 1f) - 28 * position
+            val opacity = (.58f + (focusAlpha - .58f) * focus) * (3 - distance).coerceIn(0f, 1f)
+            label(text, right.roundToInt() - width, y.roundToInt(), width, height, white.copy(opacity), stencil)
+        }
+    }
+
+    fun area() {
+        drawCircle(smoke,245f,Offset(219f,923f))
+        drawCircle(white.copy(.43f),267f,Offset(234f,919f),style=Stroke(4f))
+        val dots = listOf(122 to 786,188 to 786,186 to 739,260 to 738,273 to 770,
+            341 to 820,382 to 851,344 to 918,379 to 918,268 to 966,181 to 1077)
+        for ((x,y) in dots) drawCircle(Color(0x77cf8059),if(y==786) 9f else 6f,Offset(x.toFloat(),y.toFloat()))
+        val fill = ((frame + 11) % STEP_FRAMES) / STEP_FRAMES.toFloat()
+        clipRect(151f, 985f, 151f + 220f * fill, 1018f) {
+            drawRect(teal.copy(.28f), Offset(151f,985f), Size(220f,28f))
+        }
+        polygon(white.copy(.48f),174,982,150,982,150,1015,174,1015,174,1011,154,1011,154,986,174,986)
+        val ink = white.copy(.74f)
+        label("AREA",46,818,78,36,ink)
+        label("level",47,861,68,36,ink)
+        label("02",40,918,88,86,ink)
+        label("mode:",50,975,51,21,ink)
+        label("00145A",50,998,65,21,ink)
+    }
+
+    fun safety(mode: Mode) {
+        drawCircle(smoke,138f,Offset(1774f,124f))
+        drawCircle(white.copy(.74f),157f,Offset(1761f,134f),style=Stroke(3f))
+        drawCircle(white.copy(.16f),166f,Offset(1753f,132f),style=Stroke(2f))
+        polygon(white.copy(.5f),1600,112,1722,97,1733,108,1728,192,1717,203,1606,203,1599,192,stroke=3f)
+        val c = teal.copy(when (frame) {
+            in 47..49 -> .18f
+            in 50..55 -> .86f
+            else -> .55f
+        })
+        polygon(c,1608,132,1686,115,1708,120,1717,136,1706,146,1715,181,1695,190,
+            1700,177,1692,155,1672,166,1657,164,1649,180,1624,195,1610,160,stroke=3f)
+        for (i in 0..5) {
+            drawLine(c,Offset(1610f+i*2,140f+i*8),Offset(1656f+i*3,126f+i*7),2f)
+            drawLine(c,Offset(1650f,130f+i*4),Offset(1711f,122f+i*4),2f)
+        }
+        drawCircle(c,12f,Offset(1666f,151f),style=Stroke(2f))
+        label("SAFETY",1742,109,54,18)
+        if (frame < 46 || mode == Mode.Locked) {
+            label("LOCK",1740,134,66,33,teal,stencil)
+            label("NONLETHAL PARALYZER",1606,217,239,23,teal,stencil)
+            return
+        }
+        // A one-frame preview precedes the cursor wipe. YouTube repeats two frames.
+        val step = when (frame) {
+            46 -> 8
+            47 -> 0
+            48, 49 -> 1
+            50 -> 2
+            51 -> 3
+            52 -> 4
+            53, 54 -> 5
+            55 -> 6
+            else -> 8
+        }
+        reveal("RELEASE",1740,134,118,33,step / 7f,teal,stencil,true)
+        if (frame != 46) reveal(mode.label,1606,217,96,23,
+            if (frame == 56) .85f else step / 8f,teal,stencil,true)
+        if (frame in 56..57) {
+            val left = if (frame == 56) 1804f else 1740f
+            drawRect(white.copy(.68f),Offset(left,118f),Size(1860f-left,31f))
+        }
+        if (frame in 58..60) {
+            val left = if (frame == 60) 1606f else 1654f
+            drawRect(white.copy(.75f),Offset(left,205f),Size(1702f-left,24f))
+        }
+    }
+
+    fun reading(value: String, mode: Mode) {
+        val locked = mode == Mode.Locked
+        val accent = if (locked) teal else pink
+        val target = Offset(956f,545f)
+        val strength = when (frame) {
+            in 0..25 -> 0f
+            in 26..31 -> .2f
+            else -> 1f
+        }
+        for ((width, alpha) in listOf(12f to .18f, 7f to .42f, 3f to .95f)) {
+            drawRect(accent.copy(alpha*strength),target-Offset(18f,18f),Size(36f,36f),style=Stroke(width))
+        }
+        drawRect(accent.copy(.55f*strength),target-Offset(8f,8f),Size(16f,16f))
+        val pivot = Offset(1128f,450f)
+        drawCircle(smoke,102f,pivot)
+        drawCircle(white.copy(.7f),102f,pivot,style=Stroke(3f))
+        drawCircle(white.copy(.1f),99f,pivot,style=Stroke(9f))
+        val mask = Path().apply { addOval(androidx.compose.ui.geometry.Rect(pivot, 101f)) }
+        clipPath(mask) {
+            for (i in 0..3) {
+                val p = Offset(1054f,417f) + Offset(29f,41f) * i.toFloat()
+                rotate(-35f,p) {
+                    drawRect(accent.copy(.42f),p-Offset(17f,12f),Size(34f,24f))
+                }
+            }
+        }
+        drawRect(smoke,Offset(1118f,401f),Size(150f,17f))
+        drawRect(smoke,Offset(1118f,466f),Size(123f,16f))
+        label("CRIME COEFFICIENT:",1123,409,126,16)
+        label("TARGET:",1123,473,50,14)
+        if (frame < 22) {
+            reveal(mode.comparison,1124,440,110,44,(frame - 13)/4f)
+            if (frame in 18..19) drawRect(teal.copy(.62f),Offset(1120f,420f),Size(113f,41f))
+
+            return
+        }
+        if (frame < 25) return
+        val digits = when (frame) {
+            25 -> .19f
+            26 -> .215f
+            27 -> .445f
+            28, 29 -> .68f
+            30 -> .81f
+            else -> 1f
+        }
+        reveal(value,1124,440,119,46,digits)
+        reveal(mode.comparison,1246,446,61,27,(frame-29)/2f)
+        reveal(if (locked) "Exempt" else "Execution",1120,494,98,26,(frame-34)/5f)
+        val flash = teal.copy(.56f)
+        when (frame) {
+            32 -> drawRect(flash,Offset(1118f,419f),Size(126f,44f))
+            33, 34 -> drawRect(flash,Offset(1244f,432f),Size(66f,27f))
+            in 40..44 -> drawRect(flash.copy(.58f - (frame-40)*.1f),Offset(1119f,482f),Size(127f,26f))
+        }
+    }
+}
