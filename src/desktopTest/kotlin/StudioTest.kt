@@ -57,16 +57,16 @@ class StudioTest {
         val readings = listOf("", "7", "0.5", "187.4", "1024.50", "123456789.1234", "F", "OFFLINE", "A.B", "NOT A NUMBER AT ALL")
         for (mode in StudioMode.entries) for (reading in readings) {
             val values = StudioValues(reading, "1000", listOf("12", "", "LOST"), List(3) { reading }, "STAND DOWN", "Access Granted", 47, "FFFF", officer)
-            render(mode, listOf(192, 210, 280, mode.scan+35, mode.scan+53, mode.scan+65, mode.start+400), 440, values) { _, _ -> }
+            render(mode, listOf(192, 210, 280, mode.start+OPENING+35, mode.start+OPENING+53, mode.start+OPENING+65, mode.start+400), 440, values) { _, _ -> }
         }
         for (role in listOf("", "I", "감시관", "CHIEF OF THE BUREAU"))
             render(StudioMode.Paralyzer, 190..198, 440, StudioValues("1", officer = StudioOfficer(role = role))) { _, _ -> }
     }
 
-    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, booted: Boolean = mode == StudioMode.Paralyzer, check: (Int, ByteArray) -> Unit) {
+    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, booted: Boolean = mode == StudioMode.Paralyzer, wait: Int = 0, check: (Int, ByteArray) -> Unit) {
         val frame = mutableIntStateOf(0)
         val scene = ImageComposeScene(width, width*9/16) {
-            StudioFrame(mode, Modifier.background(Color.Black), values, booted = booted) { frame.intValue }
+            StudioFrame(mode, Modifier.background(Color.Black), values, booted = booted, wait = { wait }) { frame.intValue }
         }
         try {
             for (i in frames) {
@@ -83,8 +83,8 @@ class StudioTest {
     fun studioModes() {
         val states = mutableSetOf<Int>()
         for (mode in StudioMode.entries) {
-            val settled = mode.start + 330
-            render(mode,listOf(mode.start,mode.scan+8,mode.scan+60,settled),1280) { f, bytes ->
+            val settled = mode.start + OPENING + 270
+            render(mode,listOf(mode.start,mode.start+OPENING+8,mode.start+OPENING+60,settled),1280) { f, bytes ->
                 if (f == settled) {
                     assertTrue(states.add(bytes.contentHashCode()))
                     File("build/studio-$mode.png").writeBytes(bytes)
@@ -105,6 +105,27 @@ class StudioTest {
                 assertTrue(pictures.add(bytes.contentHashCode()),"$mode $f")
                 if (f == mode.start+18) File("build/studio-from-startup-$mode.png").writeBytes(bytes)
             }
+        }
+    }
+
+    /** The same schedule everywhere: the sight loads while the gauge's place stays empty, then the gauge opens. */
+    @Test
+    fun gaugesOpenTogetherAfterLoading() {
+        for (mode in StudioMode.entries) if (mode != StudioMode.SG) for (wait in listOf(0,LONGEST_WAIT)) {
+            val at = listOf(49,70+wait/2,OPENING+wait-4,OPENING+wait+30)
+            val loaded = mutableListOf<Int>()
+            val opened = mutableListOf<Int>()
+            render(mode,at.map { mode.start+it },880,booted=true,wait=wait) { f, bytes ->
+                val image = ImageIO.read(bytes.inputStream())
+                fun lit(x: Int, y: Int, w: Int, h: Int) = image.getRGB(x,y,w,h,null,0,w).count { (it shr 8 and 255) > 110 || (it shr 16 and 255) > 110 }
+                loaded += lit(395,200,90,95)
+                // The gauge's left half, clear of the dials beside it.
+                opened += lit(560,125,60,105)
+                if (f == mode.start+70) File("build/studio-loading-$mode.png").writeBytes(bytes)
+                if (f == mode.start+OPENING+30) File("build/studio-opened-$mode.png").writeBytes(bytes)
+            }
+            assertTrue(loaded[1] > loaded[0]+200,"$mode+$wait loads: $loaded")
+            assertTrue(opened.take(3).max() < opened[3]/4,"$mode+$wait opens: $opened")
         }
     }
 

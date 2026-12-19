@@ -40,11 +40,13 @@ internal fun Playground() {
     var resets by remember { mutableIntStateOf(0) }
     // Frames since the sequence began.
     var position by remember { mutableFloatStateOf(0f) }
+    var wait by remember { mutableIntStateOf(randomWait()) }
     val opening = if (startup) BOOT_FRAMES else 0
-    val length = opening+sequenceLength(mode,values)
+    val length = opening+sequenceLength(mode,values)+wait
 
     fun edit(change: StudioValues.() -> StudioValues) { edits[mode] = (edits[mode] ?: mode.values).change() }
-    fun choose(next: StudioMode) { mode = next; position = 0f; playing = true }
+    fun replay() { position = 0f; playing = true; wait = randomWait() }
+    fun choose(next: StudioMode) { mode = next; replay() }
 
     LaunchedEffect(playing) {
         if (!playing) return@LaunchedEffect
@@ -54,23 +56,23 @@ internal fun Playground() {
             position += (now-last)*STUDIO_FPS/1e9f
             last = now
             // Past the sequence, the idle HUD keeps repeating the same stretch.
-            val end = opening+60*STUDIO_FPS+sequenceLength(mode,edits[mode] ?: mode.values)
+            val end = opening+60*STUDIO_FPS+sequenceLength(mode,edits[mode] ?: mode.values)+wait
             if (position > end) position -= 720f
         }
     }
 
     Row(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            StudioFrame(mode, Modifier.weight(1f), values, lingering = null, booted = startup) {
+            StudioFrame(mode, Modifier.weight(1f), values, lingering = null, booted = startup, wait = { wait }) {
                 val f = position.toInt()
                 if (f < opening) f else mode.start+f-opening
             }
             Row(Modifier.fillMaxWidth().background(panel).padding(16.dp,10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Choice(if (playing) "Pause" else "Play",false) { playing = !playing }
-                Choice("Replay",false) { position = 0f; playing = true }
+                Choice("Replay",false) { replay() }
                 Slide("Position in the sequence",position.coerceAtMost(length.toFloat()),length.toFloat(),Modifier.weight(1f)) { playing = false; position = it }
                 Note("%.1f s".format(position.coerceAtMost(length.toFloat())/STUDIO_FPS),Modifier.width(44.dp))
-                Choice("Startup",startup) { startup = !startup; position = 0f; playing = true }
+                Choice("Startup",startup) { startup = !startup; replay() }
             }
         }
         Box(Modifier.width(336.dp).fillMaxHeight().background(panel)) {
@@ -84,8 +86,8 @@ internal fun Playground() {
                         val next = studioModeFor(coefficient)
                         // Crossing a threshold changes the mode. Skip to its reading so the number stays in view,
                         // before Warning's later readings replace it.
-                        val settled = opening+next.scan-next.start+110f
-                        val replaced = next == StudioMode.Warning && position > opening+updateFrame(0)-next.start-60
+                        val settled = opening+OPENING+wait+110f
+                        val replaced = next == StudioMode.Warning && position > opening+updateFrame(0)+next.delay+wait-next.start-60
                         if (next != mode || position < settled || replaced) position = settled
                         mode = next
                         edit { copy(reading = studioValuesFor(coefficient).reading) }
@@ -148,7 +150,7 @@ private fun hex(color: Color?) = if (color == null) "" else "#%06X".format(color
 
 /** How many frames it takes a mode to show everything once. */
 internal fun sequenceLength(mode: StudioMode, values: StudioValues) =
-    if (mode == StudioMode.Warning && values.updates.isNotEmpty()) updateFrame(values.updates.lastIndex)+60-mode.start else 420
+    if (mode == StudioMode.Warning && values.updates.isNotEmpty()) updateFrame(values.updates.lastIndex)+mode.delay+60-mode.start else 420
 
 internal fun listed(s: String) = s.split(',').map(String::trim).filter(String::isNotEmpty)
 private fun written(all: List<String>) = all.joinToString(", ")

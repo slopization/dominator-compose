@@ -28,6 +28,9 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
     var frame by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
     var replay by remember { mutableIntStateOf(0) }
+    // Every chapter loads for its own time, drawn anew with each play.
+    fun draw() = StudioMode.entries.associateWith { randomWait() }
+    var waits by remember { mutableStateOf(draw()) }
     val samples = remember { listOf(3351, 1936, 724) }
     var index by remember { mutableIntStateOf(0) }
     val mode by remember { derivedStateOf { modeAt(frame) } }
@@ -42,6 +45,7 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
     fun seek(to: Int, freeze: Boolean = false) {
         frame = to.coerceIn(0, STUDIO_END-1)
         paused = freeze
+        if (!freeze) waits = draw()
         replay++
     }
     Window(
@@ -88,10 +92,12 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
                 val epoch = withFrameNanos { it }
                 while (true) {
                     val elapsed = withFrameNanos { it-epoch }
-                    frame = ((start + elapsed * STUDIO_FPS / 1_000_000_000L) % STUDIO_END).toInt()
+                    val next = ((start + elapsed * STUDIO_FPS / 1_000_000_000L) % STUDIO_END).toInt()
+                    if (next < frame) waits = draw()
+                    frame = next
                 }
             }
-            StudioFrame(mode, surface) { frame }
+            StudioFrame(mode, surface, wait = waits::getValue) { frame }
         } else key(replay) {
             DominatorHud(samples[index], surface)
         }

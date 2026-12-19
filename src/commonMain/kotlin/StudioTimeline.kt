@@ -6,12 +6,26 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.random.Random
 
 // Frame zero is the start of BL_Xc48OuiQ. Chapter offsets are in the player's 30 fps clock.
 internal const val STUDIO_FPS = 30
 internal const val BOOT_FRAMES = 18 * STUDIO_FPS
 
-/** The video's chapters. [values] are the readings each one shows there. */
+// Every mode opens on the first one's schedule: the sight finishes loading, then the gauge leaves it.
+internal const val OPENING = 92
+
+// A play may take up to this many frames longer to load.
+internal const val LONGEST_WAIT = 45
+
+/** How many extra frames one play spends loading. */
+internal fun randomWait() = Random.nextInt(LONGEST_WAIT+1)
+
+/**
+ * The video's chapters. [values] are the readings each one shows there.
+ *
+ * [start] is a frame on the HUD's timeline. [scan], when the gauge opens, and [unlock] are frames of the video.
+ */
 enum class StudioMode(val values: StudioValues, internal val start: Int, internal val scan: Int, internal val unlock: Int) {
     Paralyzer(StudioValues("102.98", "100"), 540, 632, 710),
     Eliminator(StudioValues("305.98", "300"), 990, 1016, 1097),
@@ -20,7 +34,10 @@ enum class StudioMode(val values: StudioValues, internal val start: Int, interna
     Permission(StudioValues("ERROR"), 2400, 2459, Int.MAX_VALUE),
     Zero(StudioValues("0", "0"), 2850, 2976, Int.MAX_VALUE),
     Warning(StudioValues("45.62", "40", updates = listOf("27.10", "7.0", "0.0"),
-        officer = StudioOfficer("SYO HINAKAWA", "ENFORCER", "00475-AEYT-12580-2", "000983-011", "AEYT-12580"), formerOfficer = StudioOfficer()), 3240, 3354, Int.MAX_VALUE)
+        officer = StudioOfficer("SYO HINAKAWA", "ENFORCER", "00475-AEYT-12580-2", "000983-011", "AEYT-12580"), formerOfficer = StudioOfficer()), 3240, 3354, Int.MAX_VALUE);
+
+    /** How much later than in the video everything after the dissolve happens, so that all gauges open after [OPENING] frames. */
+    internal val delay get() = start+OPENING-scan
 }
 
 internal fun Int.ramp(start: Int, end: Int) = ((this - start).toFloat() / (end - start)).coerceIn(0f, 1f)
@@ -51,7 +68,7 @@ internal fun opened(elapsed: Int) = elapsed.track(5 to 0f, 10 to .19f, 15 to .41
 internal const val STUDIO_END = 156 * STUDIO_FPS
 internal fun modeAt(frame: Int) = StudioMode.entries.lastOrNull { frame >= it.start } ?: StudioMode.Paralyzer
 
-/** The frame at which Warning starts counting toward its [index]th update. */
+/** The video's frame at which Warning starts counting toward its [index]th update. */
 internal fun updateFrame(index: Int) = 3859+index*LOOP
 
 internal fun warningReading(values: StudioValues, frame: Int): String {
@@ -114,14 +131,20 @@ private val wary = floatArrayOf(1.6f,.9f, 4f,.7f, 5.7f,-.4f, 5.1f,-1f, 4.4f,-1.1
     2.7f,-.6f, 3.1f,-1.9f, 3f,-2.2f, 3.3f,-1.4f, 2.3f,-1.2f, .2f,-1.8f, -2.4f,-2.2f, -5f,-2.2f,
     -4.8f,-.8f, -4.1f,0f, -2.1f,2.2f, .2f,3.7f, 1.5f,3.3f, 1.4f,3f, .8f,2.3f, 1f,.5f, 1.7f,-1.6f)
 
-internal fun wander(mode: StudioMode, frame: Int): Offset {
+/** The sight's position at the video's [frame], in a play that loaded for [wait] extra frames. */
+internal fun wander(mode: StudioMode, frame: Int, wait: Int): Offset {
     if (mode == StudioMode.Warning && frame >= LOOP_START+LOOP) {
         // Each repeat eases back onto the path.
         val local = looped(frame)
         return lerp(Offset(2.3f,-1.1f),drift(mode,local),local.ease(LOOP_START,LOOP_START+15))
     }
     // Eliminator's zoomed sight rejoins the path further along.
-    return if (mode == StudioMode.Eliminator) lerp(drift(mode,frame),drift(mode,frame-448),frame.ease(1055,1075)) else drift(mode,frame)
+    // Until then it drifts with the timeline, in step with the sight it dissolves from.
+    if (mode == StudioMode.Eliminator) {
+        val at = frame+mode.delay+wait
+        return lerp(drift(mode,at),drift(mode,at-448),frame.ease(1055,1075))
+    }
+    return drift(mode,frame+wait)
 }
 
 private fun drift(mode: StudioMode, frame: Int): Offset {

@@ -36,19 +36,21 @@ private val upright = Matrix().apply { values[Matrix.SkewX] = .21f }
 
 /**
  * Standalone 16:9 overlay inspired by UI Studio's Dominator compilation. It reports [values] in the style of [mode].
+ * The sight loads for a slightly different time on every play before the gauge opens.
  * Changing [values] updates the display in place; changing [mode] plays the sequence again.
  */
 @Composable
 fun StudioHud(mode: StudioMode, modifier: Modifier = Modifier, startup: Boolean = true, values: StudioValues = mode.values) {
     val timer = remember(mode, startup) { Animatable(0f) }
+    val wait = remember(mode, startup) { randomWait() }
     // Long enough for every update to play before the idle part repeats.
-    val length = if (mode == StudioMode.Warning) max(60*STUDIO_FPS,updateFrame(values.updates.size)-mode.start) else 60*STUDIO_FPS
+    val length = if (mode == StudioMode.Warning) max(60*STUDIO_FPS,updateFrame(values.updates.size)+mode.delay+wait-mode.start) else 60*STUDIO_FPS
     LaunchedEffect(timer) {
         val duration = (if (startup) BOOT_FRAMES else 0) + length
         timer.animateTo(duration.toFloat(), tween(duration * 1000 / STUDIO_FPS, easing = LinearEasing))
         timer.animateTo(duration + 720f, infiniteRepeatable(tween(24000, easing = LinearEasing)))
     }
-    StudioFrame(mode, modifier, values, lingering = null, booted = startup) {
+    StudioFrame(mode, modifier, values, lingering = null, booted = startup, wait = { wait }) {
         val elapsed = timer.value.toInt()
         if (startup && elapsed < BOOT_FRAMES) elapsed
         else mode.start + elapsed - (if (startup) BOOT_FRAMES else 0)
@@ -60,12 +62,12 @@ fun StudioHud(mode: StudioMode, modifier: Modifier = Modifier, startup: Boolean 
 fun StudioHud(coefficient: Double, modifier: Modifier = Modifier, startup: Boolean = true) =
     StudioHud(studioModeFor(coefficient), modifier, startup, studioValuesFor(coefficient))
 
-/** [lingering] is the chapter this one dissolves from, unless it was [booted] from the startup. */
+/** [lingering] is the chapter this one dissolves from, unless it was [booted] from the startup. [wait] is how many extra frames each loads for. */
 @Composable
 internal fun StudioFrame(
     mode: StudioMode, modifier: Modifier, values: StudioValues = mode.values,
     lingering: StudioMode? = StudioMode.entries.getOrNull(mode.ordinal-1),
-    booted: Boolean = mode == StudioMode.Paralyzer, frame: () -> Int
+    booted: Boolean = mode == StudioMode.Paralyzer, wait: (StudioMode) -> Int = { 0 }, frame: () -> Int
 ) {
     val type = rememberTextMeasurer(512)
     val condensed = FontFamily(listOf(300, 400, 500).map {
@@ -80,11 +82,12 @@ internal fun StudioFrame(
                 clipRect(-440f,-247.5f,440f,247.5f) {
                     val kit = Kit(type, condensed, layers, field)
                     val f = frame()
+                    fun panel(mode: StudioMode, values: StudioValues) = StudioPanel(this, mode, values, f-mode.delay-wait(mode), kit, wait = wait(mode))
                     fun startup(f: Int) = StudioPanel(this, StudioMode.Paralyzer, values, f, kit, boot = true)
                     when {
                         f < BOOT_FRAMES -> startup(f).scene()
-                        booted -> StudioPanel(this, mode, values, f, kit).draw(startup(BOOT_FRAMES+f-mode.start), opened(f-mode.start), false)
-                        else -> StudioPanel(this, mode, values, f, kit).draw(lingering?.let { StudioPanel(this, it, it.values, f, kit) }, mode.arrived(f), lingering != null)
+                        booted -> panel(mode, values).draw(startup(BOOT_FRAMES+f-mode.start), opened(f-mode.start))
+                        else -> panel(mode, values).draw(lingering?.let { panel(it, it.values) }, mode.arrived(f), if (lingering != null) shade(f) else 0f)
                     }
                 }
             }
@@ -151,8 +154,17 @@ private val filler = listOf(
     ""
 )
 
-/** One picture of [mode] at frame [f]. The startup's own, [boot], keeps running while the first mode replaces it. */
-private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: StudioValues, val f: Int, val kit: Kit, val boot: Boolean = false) : DrawScope by scope {
+/** How far the compilation has faded to black between two chapters. */
+private fun shade(f: Int) = when (f) {
+    in 1340..1390 -> f.track(1340 to 0f, 1342 to .035f, 1344 to .11f, 1346 to .18f, 1348 to .25f, 1350 to .3f, 1352 to .37f, 1354 to .45f, 1356 to .51f, 1358 to .54f, 1361 to .565f, 1366 to .56f, 1370 to .525f, 1372 to .46f, 1376 to .33f, 1380 to .195f, 1384 to .06f, 1386 to 0f)
+    in 1806..1956 -> f.track(1807 to 0f, 1808 to .07f, 1810 to .15f, 1812 to .29f, 1814 to .42f, 1816 to .54f, 1818 to .68f, 1820 to .85f, 1821 to .94f, 1822 to 1f)
+    in 1957..1990 -> 1-f.ramp(1957,1987)
+    in 2393..2440 -> f.track(2393 to 0f, 2396 to .11f, 2400 to .24f, 2404 to .4f, 2409 to .54f, 2419 to .54f, 2421 to .51f, 2424 to .39f, 2427 to .32f, 2430 to .21f, 2433 to .12f, 2436 to 0f)
+    else -> 0f
+}
+
+/** One picture of [mode] at the video's frame [f]. The startup's own, [boot], keeps running while the first mode replaces it. */
+private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: StudioValues, val f: Int, val kit: Kit, val boot: Boolean = false, val wait: Int = 0) : DrawScope by scope {
     val time = f / STUDIO_FPS.toFloat()
     val field = kit.field
     val scanFrame = f - mode.scan
@@ -177,7 +189,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
     }
     val trim = if (mode == StudioMode.Decomposer || ink == aqua) cyan else ink
     val fine = frost.copy(.4f)
-    val wander = wander(mode,f)
+    val wander = wander(mode,f,wait)
 
     // DrawScope's transforms re-scope their receiver; these keep the panel's own helpers in reach.
     fun translate(x: Float, y: Float, block: () -> Unit) = withTransform({ translate(x,y) }) { block() }
@@ -271,16 +283,8 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
         line(color,c-size*.6f,b,c+size*.6f,b,width=size*.15f)
     }
 
-    /** Draws this picture, [share] of the way through its dissolve from [last]. */
-    fun draw(last: StudioPanel?, share: Float, shaded: Boolean) {
-        val shade = when {
-            !shaded -> 0f
-            f in 1340..1390 -> f.track(1340 to 0f, 1342 to .035f, 1344 to .11f, 1346 to .18f, 1348 to .25f, 1350 to .3f, 1352 to .37f, 1354 to .45f, 1356 to .51f, 1358 to .54f, 1361 to .565f, 1366 to .56f, 1370 to .525f, 1372 to .46f, 1376 to .33f, 1380 to .195f, 1384 to .06f, 1386 to 0f)
-            f in 1806..1956 -> f.track(1807 to 0f, 1808 to .07f, 1810 to .15f, 1812 to .29f, 1814 to .42f, 1816 to .54f, 1818 to .68f, 1820 to .85f, 1821 to .94f, 1822 to 1f)
-            f in 1957..1990 -> 1-f.ramp(1957,1987)
-            f in 2393..2440 -> f.track(2393 to 0f, 2396 to .11f, 2400 to .24f, 2404 to .4f, 2409 to .54f, 2419 to .54f, 2421 to .51f, 2424 to .39f, 2427 to .32f, 2430 to .21f, 2433 to .12f, 2436 to 0f)
-            else -> 0f
-        }
+    /** Draws this picture, [share] of the way through its dissolve from [last], with [shade] of it faded to black. */
+    fun draw(last: StudioPanel?, share: Float, shade: Float = 0f) {
         if (shade >= 1f) return
         when {
             last == null || share >= 1f -> scene()
@@ -733,11 +737,13 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
         val looping = mode == StudioMode.Warning && f >= LOOP_START+16
         // While the startup's picture fades, its globe stays as it was.
         val f = if (boot) min(f,BOOT_FRAMES) else f
-        val level = f.track(343 to 0f, 350 to .12f, 366 to .34f, 385 to .5f, 539 to .85f, 540 to .85f, 541 to .18f, 572 to .18f, 600 to .6f,
+        // Its light dims as the chapter begins, then holds until the sight has loaded.
+        val lit = if (boot) f else max(f,min(f+mode.delay+wait,mode.start+32))
+        val level = lit.track(343 to 0f, 350 to .12f, 366 to .34f, 385 to .5f, 539 to .85f, 540 to .85f, 541 to .18f, 572 to .18f, 600 to .6f,
             636 to .85f, 750 to 1f, 985 to .85f, 1012 to .42f, 1040 to .45f, 1080 to .9f, 1345 to .95f, 1368 to .12f, 1523 to .28f,
             1527 to .5f, 1820 to .4f, 1955 to .05f, 1990 to .05f, 2100 to .35f, 2432 to .3f, 2460 to .85f, 2520 to 1f, 2700 to 1f, 2715 to .75f,
             2855 to .6f, 2890 to .28f, 2970 to .5f, 3240 to .42f, 3300 to .85f, 3480 to 1f, 3486 to .85f)
-        val green = f.track(345 to 1f, 540 to 1f, 541 to .8f, 560 to .6f, 640 to .15f, 1990 to .2f, 2100 to .5f, 2400 to .4f, 2446 to .7f)
+        val green = lit.track(345 to 1f, 540 to 1f, 541 to .8f, 560 to .6f, 640 to .15f, 1990 to .2f, 2100 to .5f, 2400 to .4f, 2446 to .7f)
         val warm = if (mode == StudioMode.Decomposer) turned else 0f
         val water = lerp(lerp(Color(0xff3fd3da),Color(0xff35d6a8),green),Color(0xffc98a1e),warm)
         val disc = Path().apply { addOval(Rect(origin,119f)) }
@@ -763,7 +769,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             drawPoints(field.coarse.map { it.turned(turn) },PointMode.Points,lerp(water,Color.White,.25f).copy(.45f+.5f*level),1.6f,StrokeCap.Round)
             if (warm < 1f) drawPoints(field.blue.map { it.turned(turn) },PointMode.Points,Color(0xff3d8fe0).copy((.2f+.3f*level)*(1-warm)),.9f,StrokeCap.Round)
             } }
-            val halo = f.track(2420 to 0f, 2446 to .55f, 2860 to .6f, 2884 to 0f, 3270 to 0f, 3300 to .55f)
+            val halo = lit.track(2420 to 0f, 2446 to .55f, 2860 to .6f, 2884 to 0f, 3270 to 0f, 3300 to .55f)
             val hot = if (warm > 0) lerp(aqua,Color(0xffff7a1f),warm) else lerp(aqua,coral,turned)
             for (p in field.nodes) {
                 if (halo > 0f) glow(p,11f,hot.copy(halo*(1-.45f*turned)))
@@ -904,7 +910,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
                 val rush = if (heavy && cue > 0) min(6f,.7f*through) else 0f
                 soft(rush) { scale(entrance*through,origin) {
                     reticle(if (heavy && cue > 0) .4f else 1-cue.ramp(11,17),if (cue > 0) through.pow(.18f) else 1f,cue <= 0)
-                    sweep(1-cue.ramp(12,18))
+                    sweep()
                 } }
             }
             if (cue in 1..28) {
@@ -939,11 +945,10 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             values.targets.forEachIndexed { i, reading ->
                 val age = scanFrame-delays[i]
                 val out = age.travel()
-                translate(places[i].x*out,places[i].y*out) { gauge(reading,age,age,rates[i]) }
+                translate(places[i].x*out,places[i].y*out) { gauge(reading,age,rates[i]) }
             }
         } else {
-            val flight = if (mode == StudioMode.Eliminator) scanFrame+2 else scanFrame
-            val travel = flight.travel()
+            val travel = scanFrame.travel()
             val home = if (!heavy) Offset(178f,-70f) else Offset(
                 f.track(1480 to 181.2f, 1500 to 180.2f, 1520 to 180f, 1550 to 181.8f, 1600 to 183.2f, 1620 to 185.4f, 1640 to 186f, 1660 to 185.3f, 1700 to 184.1f, 1720 to 181.9f, 1740 to 181.1f, 1760 to 182.3f, 1780 to 183.3f, 1800 to 183.2f),
                 f.track(1480 to -18.5f, 1500 to -19.8f, 1520 to -19.6f, 1550 to -19f, 1580 to -18.7f, 1600 to -17.6f, 1620 to -19f, 1640 to -18.5f, 1660 to -16.6f, 1680 to -16.9f, 1700 to -18.1f, 1740 to -19.2f, 1760 to -20.6f, 1780 to -20.8f, 1800 to -20.3f))
@@ -952,24 +957,22 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
                 StudioMode.Warning -> .0372f
                 else -> .015f
             }
-            translate(home.x*travel,home.y*travel) { gauge(values.reading,scanFrame,flight,rate) }
+            translate(home.x*travel,home.y*travel) { gauge(values.reading,scanFrame,rate) }
         }
     }
 
     /** The bright arc that runs around the reticle while a target is being read. */
-    fun sweep(alpha: Float) {
+    fun sweep() {
         val age = when {
             rescan != Int.MIN_VALUE -> rescan+85
-            mode == StudioMode.Eliminator -> f-1041
-            mode == StudioMode.Warning -> scanFrame+31
-            mode == StudioMode.Paralyzer && !boot || mode == StudioMode.Decomposer -> scanFrame+42
-            mode == StudioMode.Zero -> scanFrame+44
-            else -> -1
-        }
+            boot -> -1
+            // A longer wait fills the arc more slowly.
+            else -> (scanFrame+42+wait).let { if (it < 35+wait) it*35f/(35+wait) else it-wait.toFloat() }
+        }.toFloat()
         // It grows from the bottom at a constant rate, turns white once complete, and fades.
-        if (age !in 1..40) return
+        if (age <= 0f || age > 40f) return
         val reach = min(180f,age*5.14f)
-        ring(34.5f,lerp(teal,frost,age.ramp(35,38)).copy(alpha*(1-age.ramp(38,41))),6.5f,90f-reach,reach)
+        ring(34.5f,lerp(teal,frost,age.toInt().ramp(35,38)).copy(1-age.toInt().ramp(38,41)),6.5f,90f-reach,reach)
     }
 
     fun reticle(alpha: Float, thin: Float, marked: Boolean) {
@@ -1166,9 +1169,9 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
         }
     }
 
-    /** A gauge [t] frames into its reading, having left the sight on its own clock, [flight]. [rate] is how fast it counts. */
-    fun gauge(score: String, t: Int, flight: Int, rate: Float) {
-        if (flight < -2) return
+    /** A gauge [t] frames after it leaves the sight. [rate] is how fast it counts. */
+    fun gauge(score: String, t: Int, rate: Float) {
+        if (t < -2) return
         val decompose = mode == StudioMode.Decomposer
         val color = values.color ?: when (mode) {
             StudioMode.Zero -> frost
@@ -1186,7 +1189,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             ring(45f,color.copy(.13f*settled),6f,-110f,200f)
         }
         // It leaves faint and blurred by its own speed.
-        val shown = flight.track(-3 to 0f, -2 to .12f, -1 to .3f, 0 to .5f, 1 to .7f, 2 to .85f, 4 to 1f)
+        val shown = t.track(-3 to 0f, -2 to .12f, -1 to .3f, 0 to .5f, 1 to .7f, 2 to .85f, 4 to 1f)
         val inner = t.track(2 to 0f, 8 to 14f, 14 to 26f, 16 to 31f, 18 to 35f, 20 to 39.5f, 22 to 44f, 24 to 47.5f, 26 to 50.5f, 28 to 52f, 31 to 53f, 34 to 53.2f)
         val outer = t.track(-4 to 1f, -2 to 2f, 0 to 5f, 2 to 12f, 8 to 28f, 14 to 39f, 18 to 46f, 20 to 50f, 22 to 54f, 24 to 58.5f, 25 to 60f, 26 to 59.6f, 28 to 58.4f, 30 to 57f, 34 to 55.9f)
         val rough = t.track(-2 to 1.5f, 0 to 4f, 2 to 9f, 8 to 12f, 14 to 5f, 20 to 3.4f, 25 to 3.2f, 28 to 2.4f, 34 to 2.2f)
@@ -1202,7 +1205,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             mode == StudioMode.Eliminator -> listOf(0xffe0803a, 0xffc86860, 0xffa05080, 0xff5a14b8, 0xff9a1ca0, 0xffb81c80, 0xffd81e60, 0xffe05048)
             else -> listOf(0xffe08a10, 0xffe8a030, 0xff9c4468, 0xff7a1060, 0xff9a1450, 0xffc82030, 0xffee4323, 0xffec6018)
         }.map(::Color)
-        val heat = if (mode == StudioMode.Eliminator) 1-flight.ramp(0,9) else 0f
+        val heat = if (mode == StudioMode.Eliminator) 1-t.ramp(0,9) else 0f
         val cooled = when {
             mode == StudioMode.Permission -> t.ramp(9,29)
             pale -> t.ramp(22,32)
@@ -1223,7 +1226,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             }
         }
         // Two arcs above and below grow in with the gauge and hold while the ring swells past them.
-        val grown = flight.travel()
+        val grown = t.travel()
         val fade = shown*t.track(30 to 1f, 31 to .88f, 33 to .66f, 34 to .5f, 36 to .22f, 38 to 0f)
         if (fade > 0f) scale(grown,origin) {
             for (a in listOf(-135f,45f)) ring(54f,frost.copy(fade),2.4f,a,90f)
