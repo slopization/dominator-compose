@@ -79,17 +79,23 @@ internal class Lettering(source: Map<Char, String>, private val cell: Float, pri
 
     private fun advance(c: Char) = if (c == 'I') narrow else if (c == '1' || c == '-') cell-1.4f else cell
 
-    /** Draws [s] with caps [cap] tall, centered on [y]. A null [width] keeps the natural proportions. */
+    /** Where letter [i] of [s] starts when the whole word spans [width]. */
+    fun place(s: String, i: Int, width: Float): Float {
+        fun reach(part: String) = part.sumOf { advance(it).toDouble() }.toFloat()
+        return reach(s.take(i))*width/(reach(s)-1.2f)
+    }
+
+    /** Draws [s] with caps [cap] tall, centered on [y]. A null [width] keeps the natural proportions; [only] picks letters without moving them. */
     fun draw(scope: DrawScope, s: String, x: Float, y: Float, cap: Float, color: Color,
-             width: Float? = null, centered: Boolean = false, stroke: Float = 1.75f, glow: Float = 0f) = with(scope) {
+             width: Float? = null, centered: Boolean = false, stroke: Float = 1.75f, glow: Float = 0f, only: IntRange = s.indices) = with(scope) {
         val natural = s.sumOf { advance(it).toDouble() }.toFloat() - 1.2f
         val sy = cap/10f
         val sx = width?.div(natural) ?: sy
         translate(if (centered) x-natural*sx/2 else x, y-cap/2) {
             scale(sx, sy, Offset.Zero) {
                 var pen = 0f
-                for (c in s) {
-                    translate(pen, 0f) {
+                for ((i, c) in s.withIndex()) {
+                    if (i in only) translate(pen, 0f) {
                         val join = PathEffect.cornerPathEffect(1.7f)
                         paths[c]?.let {
                             if (glow > 0) drawPath(it, color.copy(color.alpha*glow), style=Stroke(stroke+1.8f, pathEffect=join))

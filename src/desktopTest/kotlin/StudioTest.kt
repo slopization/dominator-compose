@@ -23,7 +23,7 @@ class StudioTest {
         assertEquals(cuts.last(), STUDIO_END)
         assertEquals(
             listOf("45.62", "27.10", "27.10", "7.0", "7.0", "0.0"),
-            listOf(3858, 3873, 4183, 4198, 4507, 4522).map { warningReading(StudioMode.Warning.values, it) }
+            listOf(3859, 3874, 4183, 4198, 4507, 4522).map { warningReading(StudioMode.Warning.values, it) }
         )
     }
 
@@ -46,7 +46,7 @@ class StudioTest {
         val none = StudioValues("88.8")
         assertEquals("88.8", warningReading(none, 4600))
         val mixed = StudioValues("88", updates = listOf("120.5", "CLEAR", "3", "2", "1"))
-        assertEquals(listOf("88", "120.5", "CLEAR", "3", "2", "1"), listOf(3858, 3873, 4198, 4522, 4847, 5171).map { warningReading(mixed, it) })
+        assertEquals(listOf("88", "120.5", "CLEAR", "3", "2", "1"), listOf(3859, 3874, 4198, 4522, 4846, 5170).map { warningReading(mixed, it) })
         assertFailsWith<IllegalArgumentException> { StudioValues(area = 100) }
         assertFailsWith<IllegalArgumentException> { StudioValues(targets = List(7) { "1" }) }
     }
@@ -63,10 +63,10 @@ class StudioTest {
             render(StudioMode.Paralyzer, 190..198, 440, StudioValues("1", officer = StudioOfficer(role = role))) { _, _ -> }
     }
 
-    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, check: (Int, ByteArray) -> Unit) {
+    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, booted: Boolean = mode == StudioMode.Paralyzer, check: (Int, ByteArray) -> Unit) {
         val frame = mutableIntStateOf(0)
         val scene = ImageComposeScene(width, width*9/16) {
-            StudioFrame(mode, Modifier.background(Color.Black), values) { frame.intValue }
+            StudioFrame(mode, Modifier.background(Color.Black), values, booted = booted) { frame.intValue }
         }
         try {
             for (i in frames) {
@@ -95,6 +95,25 @@ class StudioTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun startupDissolvesIntoAnyMode() {
+        for (mode in StudioMode.entries) {
+            val pictures = mutableSetOf<Int>()
+            render(mode,listOf(300,mode.start+4,mode.start+18,mode.start+36),880,booted=true) { f, bytes ->
+                assertTrue(pictures.add(bytes.contentHashCode()),"$mode $f")
+                if (f == mode.start+18) File("build/studio-from-startup-$mode.png").writeBytes(bytes)
+            }
+        }
+    }
+
+    @Test
+    fun numbersCountInTwoParts() {
+        assertEquals(listOf("81.43", "84.51", "102.98"), listOf(14, 12, 0).map { counting("102.98", .015f, it) })
+        assertEquals("0", counting("0", .015f, 9))
+        assertEquals(listOf("43.58", "28.13"), listOf(3860, 3873).map { warningReading(StudioMode.Warning.values, it) })
+        assertEquals("25.9", warningReading(StudioMode.Warning.values, 4184))
     }
 
     @Test

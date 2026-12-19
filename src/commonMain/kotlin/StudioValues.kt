@@ -1,7 +1,8 @@
 package dev.dominator.hud
 
 import androidx.compose.runtime.Immutable
-import kotlin.math.max
+import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
@@ -21,6 +22,8 @@ import kotlin.math.roundToLong
  * @property notice the large message across the center in [StudioMode.Permission].
  * @property area the area level on the globe, from 0 to 99.
  * @property areaCode the code under the area level.
+ * @property officer the identity card's holder.
+ * @property formerOfficer the holder during startup, replaced by [officer] as the mode begins.
  */
 @Immutable
 data class StudioValues(
@@ -32,7 +35,8 @@ data class StudioValues(
     val notice: String = "Need Permission",
     val area: Int = 2,
     val areaCode: String = "00145A",
-    val officer: StudioOfficer = StudioOfficer()
+    val officer: StudioOfficer = StudioOfficer(),
+    val formerOfficer: StudioOfficer = officer
 ) {
     init {
         require(area in 0..99) { "The area level must be from 0 to 99, not $area" }
@@ -44,16 +48,11 @@ data class StudioValues(
     }
 }
 
-/**
- * The identity card's holder.
- *
- * @property formerRole shown in place of [role] until [StudioMode.Warning] begins, where the holder is demoted.
- */
+/** The identity card's holder. */
 @Immutable
 data class StudioOfficer(
     val name: String = "ARATA SHINDO",
     val role: String = "INSPECTOR",
-    val formerRole: String = role,
     val id: String = "00475-AEMS-47395-1",
     val serial: String = "001568-003",
     val control: String = "0457",
@@ -81,6 +80,10 @@ fun studioValuesFor(coefficient: Double): StudioValues {
 
 private val number = Regex("""\d{1,9}(\.\d{1,4})?""")
 internal fun String.isNumber() = number.matches(this)
+
+/** Text too long to be a grade such as "A+". */
+internal fun String.isWord() = length > 3 && !isNumber()
+
 private fun places(s: String) = s.substringAfter('.', "").length
 
 /** [n] units of 10^-[places], written out. */
@@ -90,18 +93,30 @@ internal fun decimal(n: Long, places: Int): String {
     return "${n/unit}.${(n%unit).toString().padStart(places,'0')}"
 }
 
-/** The number [s] scaled by [share], with as many decimals as it was written with. */
-internal fun scaled(s: String, share: Float): String {
+/**
+ * The number [s] with [left] frames still to count. Its whole part climbs by the share [rate] each frame;
+ * its decimals climb on their own from about .4.
+ */
+internal fun counting(s: String, rate: Float, left: Int): String {
+    if (left <= 0) return s
+    val whole = (s.substringBefore('.').toLong()*(1-rate.toDouble()*left).coerceAtLeast(0.0)).roundToLong()
     val places = places(s)
-    return decimal((s.replace(".","").toLong()*share.coerceAtLeast(0f).toDouble()).roundToLong(), places)
+    if (places == 0) return "$whole"
+    val unit = 10.0.pow(places)
+    val end = s.substringAfter('.').toLong()/unit
+    val from = min(end,.373+.058*end)
+    val part = ((end+(from-end)*left/14)*unit).roundToLong().coerceIn(0,unit.toLong()-1)
+    return "$whole.${part.toString().padStart(places,'0')}"
 }
 
-/** A reading [share] of the way from one value to the next. It takes on the new one's decimals as soon as it moves. */
+/** A reading [share] of the way from one value to the next. The whole part and the decimals move separately. */
 internal fun between(from: String, to: String, share: Float): String {
     if (share <= 0f) return from
     if (share >= 1f || !from.isNumber() || !to.isNumber()) return to
-    val fine = max(2, max(places(from), places(to)))
-    fun units(s: String) = s.replace(".","").toLong()*10.0.pow(fine-places(s)).toLong()
-    val n = units(from)+((units(to)-units(from))*share.toDouble()).toLong()
-    return decimal(n/10.0.pow(fine-places(to)).toLong(), places(to))
+    fun mix(a: Long, b: Long) = a+floor((b-a)*share.toDouble()+1e-6).toLong()
+    val whole = mix(from.substringBefore('.').toLong(),to.substringBefore('.').toLong())
+    val places = places(to)
+    if (places == 0) return "$whole"
+    val part = mix(from.substringAfter('.',"0").toLong(),to.substringAfter('.').toLong())
+    return "$whole.${part.toString().padStart(places,'0')}"
 }
