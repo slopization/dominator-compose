@@ -1,0 +1,61 @@
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.key.*
+import dev.dominator.hud.*
+import java.io.File
+import javax.imageio.ImageIO
+import kotlin.test.*
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+class PlaygroundTest {
+    @Test
+    fun writesOnlyWhatChanged() {
+        assertEquals("StudioHud(StudioMode.Zero)", kotlinFor(StudioMode.Zero, StudioMode.Zero.values))
+        val own = StudioMode.Warning.values
+        val code = kotlinFor(StudioMode.Warning, own.copy(reading = "5$\"", threshold = null, updates = emptyList(), officer = own.officer.copy(name = "A")))
+        for (part in listOf("reading = \"5\\$\\\"\"", "threshold = null", "updates = emptyList()", "officer = StudioMode.Warning.values.officer.copy(name = \"A\")"))
+            assertContains(code, part)
+        assertFalse("verdict" in code || "formerOfficer" in code)
+    }
+
+    @Test
+    fun listsIgnoreGaps() = assertEquals(listOf("1.5", "2"), listed(" 1.5,, 2 , "))
+
+    @Test
+    fun slidersAndModesDriveTheHud() {
+        val scene = ImageComposeScene(1240, 720) { Playground() }
+        var time = 0L
+        fun picture(frames: Int = 3): ByteArray {
+            lateinit var bytes: ByteArray
+            repeat(frames) {
+                Snapshot.sendApplyNotifications()
+                time += 33_333_333L
+                scene.render(time).use { bytes = it.encodeToData()!!.bytes }
+            }
+            return bytes
+        }
+        fun click(x: Float, y: Float) {
+            for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) scene.sendPointerEvent(type, Offset(x, y))
+        }
+        try {
+            val first = picture(240)
+            File("build/playground.png").writeBytes(first)
+            click(1140f, 56f)
+            val dragged = picture()
+            File("build/playground-slider.png").writeBytes(dragged)
+            assertFalse(first.contentEquals(dragged))
+            // Pausing holds the picture still, so only the edit can change it.
+            click(44f, 697f)
+            click(1100f, 259f)
+            fun gauge() = picture().let { ImageIO.read(it.inputStream()).getRGB(590, 240, 100, 45, null, 0, 100).toList() }
+            val before = gauge()
+            assertEquals(before, gauge())
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyDown))
+            assertNotEquals(before, gauge())
+        } finally {
+            scene.close()
+        }
+    }
+}

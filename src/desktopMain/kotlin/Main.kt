@@ -9,15 +9,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import dev.dominator.hud.*
 
-/** Pass a crime coefficient to show it instead of the compilation: `./gradlew run --args="187.4"`. */
+/**
+ * Pass a crime coefficient to show it instead of the compilation: `./gradlew run --args="187.4"`.
+ * Pass `playground` to start in the playground.
+ */
 fun main(args: Array<String>) {
-    val coefficient = args.firstOrNull()?.let {
+    val playground = args.firstOrNull() == "playground"
+    val coefficient = args.firstOrNull()?.takeUnless { playground }?.let {
         requireNotNull(it.toDoubleOrNull()?.takeIf { n -> n.isFinite() && n >= 0 }) { "Not a crime coefficient: $it" }
     }
-    launch(coefficient)
+    launch(coefficient, playground)
 }
 
-private fun launch(coefficient: Double?) = application {
+private fun launch(coefficient: Double?, startInPlayground: Boolean) = application {
+    var playground by remember { mutableStateOf(startInPlayground) }
     var custom by remember { mutableStateOf(coefficient != null) }
     var studio by remember { mutableStateOf(true) }
     var frame by remember { mutableIntStateOf(0) }
@@ -41,13 +46,16 @@ private fun launch(coefficient: Double?) = application {
     }
     Window(
         onCloseRequest = ::exitApplication,
-        title = "Dominator  ·  $name" + (if (studio && !custom && paused) "  ·  Frame $frame" else "") +
+        title = if (playground) "Dominator  ·  Playground    |    Esc Back" else "Dominator  ·  $name" + (if (studio && !custom && paused) "  ·  Frame $frame" else "") +
             "    |    1 Classic    2 Studio    " + (if (coefficient != null) "3 $coefficient    " else "") +
-            "R Replay" + (if (custom) "" else "    Space Pause    ← → Step    Click Next"),
-        state = rememberWindowState(width = 1152.dp, height = 680.dp),
+            "P Playground    R Replay" + (if (custom) "" else "    Space Pause    ← → Step    Click Next"),
+        state = rememberWindowState(width = 1240.dp, height = 720.dp),
         onPreviewKeyEvent = {
             when {
                 it.type != KeyEventType.KeyDown -> false
+                // Every other key belongs to the playground's text fields.
+                playground -> if (it.key == Key.Escape) { playground = false; true } else false
+                it.key == Key.P -> { playground = true; true }
                 it.key == Key.One -> { custom = false; studio = false; true }
                 it.key == Key.Two -> { custom = false; studio = true; seek(0); true }
                 it.key == Key.Three && coefficient != null -> { custom = true; replay++; true }
@@ -60,6 +68,10 @@ private fun launch(coefficient: Double?) = application {
             }
         }
     ) {
+        if (playground) {
+            Playground()
+            return@Window
+        }
         val surface = Modifier.fillMaxSize().background(Color.Black)
             .clickable(onClickLabel = "Next mode") {
                 if (studio) {

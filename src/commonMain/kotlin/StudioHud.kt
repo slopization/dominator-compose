@@ -84,7 +84,7 @@ internal fun StudioFrame(
                     when {
                         f < BOOT_FRAMES -> startup(f).scene()
                         booted -> StudioPanel(this, mode, values, f, kit).draw(startup(BOOT_FRAMES+f-mode.start), opened(f-mode.start), false)
-                        else -> StudioPanel(this, mode, values, f, kit).draw(lingering?.let { StudioPanel(this, it, it.values, f, kit) }, mode.arrived(f), true)
+                        else -> StudioPanel(this, mode, values, f, kit).draw(lingering?.let { StudioPanel(this, it, it.values, f, kit) }, mode.arrived(f), lingering != null)
                     }
                 }
             }
@@ -647,7 +647,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             moveTo(l,-77.3f); lineTo(-22f,-77.3f); lineTo(-22f,-71f); lineTo(-24f,-70f); lineTo(-24f,-63f); lineTo(-22f,-62f)
             lineTo(-22f,-56.3f); lineTo(l+3,-56.3f); lineTo(l+3,-60f); lineTo(l,-61f); lineTo(l,-69f); lineTo(l+2,-71f); close()
         },lerp(cyan,ink,turned))
-        val officer = if (boot) values.formerOfficer else values.officer
+        val officer = if (boot) values.formerOfficer ?: values.officer else values.officer
         fitted("TSNo:${officer.serial}","TSNo:001568-003",-127f,-66.6f,9f,93f,100f,if (mode == StudioMode.Warning) frost else lerp(frost,Color(0xff3a0c08),turned*.6f),500)
         if (f < 173) return
         for (o in listOf(-5f,0f)) line(ink,o,-62.6f,o+4,-58.6f,o,-54.6f,width=2f)

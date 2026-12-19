@@ -23,7 +23,7 @@ import kotlin.math.roundToLong
  * @property area the area level on the globe, from 0 to 99.
  * @property areaCode the code under the area level.
  * @property officer the identity card's holder.
- * @property formerOfficer the holder during startup, replaced by [officer] as the mode begins.
+ * @property formerOfficer the holder during startup, replaced by [officer] as the mode begins, or null if it is the same one.
  */
 @Immutable
 data class StudioValues(
@@ -36,7 +36,7 @@ data class StudioValues(
     val area: Int = 2,
     val areaCode: String = "00145A",
     val officer: StudioOfficer = StudioOfficer(),
-    val formerOfficer: StudioOfficer = officer
+    val formerOfficer: StudioOfficer? = null
 ) {
     init {
         require(area in 0..99) { "The area level must be from 0 to 99, not $area" }
