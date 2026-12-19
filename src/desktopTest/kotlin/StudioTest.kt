@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import dev.dominator.hud.*
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.math.min
 import kotlin.test.*
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -126,6 +127,35 @@ class StudioTest {
             }
             assertTrue(loaded[1] > loaded[0]+200,"$mode+$wait loads: $loaded")
             assertTrue(opened.take(3).max() < opened[3]/4,"$mode+$wait opens: $opened")
+        }
+    }
+
+    @Test
+    fun viewMatchesTheWindow() {
+        for (aspect in listOf(.3f,.46f,.75f,1f,4/3f,1.6f,16/9f,2f,21/9f,4f)) {
+            val view = viewFor(aspect)
+            assertEquals(aspect,view.width/view.height,.001f*aspect)
+            // The sight and its rings always fit.
+            assertTrue(view.right >= 300f && view.bottom >= 247.4f,"$aspect $view")
+        }
+        assertEquals(440f,viewFor(16/9f).right,.01f)
+        // Resizing never makes the picture jump.
+        val sizes = (30..300).map { viewFor(it/100f).right }
+        assertTrue(sizes.zipWithNext().all { (a,b) -> b >= a-.1f && b-a < 12f })
+    }
+
+    @Test
+    fun panelsFollowTheWindowsCorners() {
+        for ((width,height) in listOf(1050 to 450, 600 to 600, 400 to 800)) {
+            val scene = ImageComposeScene(width,height) {
+                StudioFrame(StudioMode.Paralyzer, Modifier.background(Color.Black)) { StudioMode.Paralyzer.start+300 }
+            }
+            val image = try { scene.render().use { ImageIO.read(it.encodeToData()!!.bytes.inputStream()) } } finally { scene.close() }
+            val side = min(width,height)/4
+            for (x in listOf(0,width-side)) for (y in listOf(0,height-side)) {
+                val lit = image.getRGB(x,y,side,side,null,0,side).count { (it and 255) > 120 }
+                assertTrue(lit > side*side/100,"$width x $height at $x, $y: $lit")
+            }
         }
     }
 

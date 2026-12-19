@@ -81,16 +81,23 @@ internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, frameIndex: ()
     }.semantics {
         contentDescription = "Crime coefficient $value, ${mode.label}"
     }) {
-        val factor = minOf(size.width / 1920, size.height / 1080)
+        if (size.minDimension <= 0f) return@Canvas
+        // The side displays follow the window's corners. They may come this close to the center before the picture shrinks.
+        val half = maxOf(640f, 540 * size.width / size.height)
+        val shift = Offset(half - 960, half * size.height / size.width - 540)
         translate(center.x, center.y) {
-            scale(factor, pivot = Offset.Zero) {
+            scale(size.width / (2 * half), pivot = Offset.Zero) {
                 translate(-960f, -540f) {
-                    clipRect(0f, 0f, 1920f, 1080f) {
+                    clipRect(-shift.x, -shift.y, 1920 + shift.x, 1080 + shift.y) {
                         val frame = frameIndex()
                         val hud = Hud(this, measurer, italic, stencil, frame)
-                        hud.periphery()
-                        hud.area()
-                        hud.safety(mode)
+                        hud.rails(shift)
+                        translate(-shift.x, -shift.y) { hud.power() }
+                        translate(-shift.x, 0f) { hud.sibyl() }
+                        translate(shift.x, 0f) { hud.triggers() }
+                        translate(shift.x, shift.y) { hud.identity() }
+                        translate(-shift.x, shift.y) { hud.area() }
+                        translate(shift.x, -shift.y) { hud.safety(mode) }
                         hud.reading(value, mode)
                     }
                 }
@@ -98,6 +105,10 @@ internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, frameIndex: ()
         }
     }
 }
+
+private val faint = white.copy(.09f)
+private val muted = white.copy(.55f)
+private val middle = Offset(960f, 540f)
 
 private class Hud(
     scope: DrawScope,
@@ -139,19 +150,39 @@ private class Hud(
         }, color, style = if (stroke == 0f) Fill else Stroke(stroke))
     }
 
-    fun periphery() {
-        val faint = white.copy(.09f)
-        val muted = white.copy(.55f)
-        val pivot = Offset(960f, 540f)
-        drawCircle(faint, 853f, pivot, style = Stroke(12f))
-        drawCircle(faint, 730f, pivot, style = Stroke(2f))
-        for (angle in -48..48 step 3) {
-            rotate(angle.toFloat(), pivot) {
-                for (side in listOf(-1f, 1f)) {
-                    drawLine(faint, pivot + Offset(685*side, 0f), pivot + Offset(725*side, 0f), 8f)
+
+    /** The large rings. Each quarter moves with its corner of the window, and straight rails join them in tall ones. */
+    fun rails(shift: Offset) {
+        for (x in listOf(-1f, 1f)) {
+            for (y in listOf(-1f, 1f)) translate(x * shift.x, y * shift.y) {
+                clipRect(if (x < 0) -960f else 960f, if (y < 0) -540f else 540f, if (x < 0) 960f else 2880f, if (y < 0) 540f else 1620f) { this@Hud.rings() }
+            }
+            if (shift.y > 0f) translate(x * shift.x, 0f) {
+                for ((r, width) in listOf(853f to 12f, 730f to 2f))
+                    drawLine(faint, middle + Offset(x * r, -shift.y), middle + Offset(x * r, shift.y), width)
+                // Evenly spaced, like the ticks on the rings.
+                val count = (shift.y * 2 / 37).roundToInt()
+                for (i in 1 until count) {
+                    val at = middle + Offset(0f, shift.y * (2f * i / count - 1))
+                    drawLine(faint, at + Offset(685 * x, 0f), at + Offset(725 * x, 0f), 8f)
                 }
             }
         }
+    }
+
+    private fun rings() {
+        drawCircle(faint, 853f, middle, style = Stroke(12f))
+        drawCircle(faint, 730f, middle, style = Stroke(2f))
+        for (angle in -48..48 step 3) {
+            rotate(angle.toFloat(), middle) {
+                for (side in listOf(-1f, 1f)) {
+                    drawLine(faint, middle + Offset(685*side, 0f), middle + Offset(725*side, 0f), 8f)
+                }
+            }
+        }
+    }
+
+    fun power() {
         label("OFF", 145, 40, 43, 25, muted)
         label("ON", 98, 128, 30, 25, muted)
         drawCircle(muted, 5f, Offset(83f,128f))
@@ -161,17 +192,25 @@ private class Hud(
             val p = Offset(x, 97f - (x-154)*1.6f)
             drawLine(muted, p, p + Offset(6f,-10f), 7f)
         }
+    }
+
+    fun sibyl() {
         for (side in listOf(1f,-1f)) scale(side,1f,Offset(96f,536f)) {
             this@Hud.polygon(Color(0xbb089acd), 54,527,63,512,81,503,88,514,79,521,86,527,86,568,71,565,59,556,54,546)
         }
         label("SIBYL", 64,580,63,12,teal.copy(.55f),stencil)
         label("SYSTEM", 64,593,63,11,teal.copy(.55f),stencil)
         label("SET",212,528,37,26, muted)
+    }
 
+    fun triggers() {
         polygon(muted,1920,451,1886,451,1831,491,1861,507,1861,589,1831,605,1886,645,1920,645,1889,605,1889,491)
         polygon(muted,1848,516,1821,516,1805,536,1805,566,1821,587,1848,587,1833,566,1833,536)
         polygon(muted,1779,558,1793,558,1807,582,1793,582)
         quickTrigger()
+    }
+
+    fun identity() {
         rotate(3f,Offset(1560f,830f)) {
             this@Hud.polygon(white.copy(.22f),1555,1020,1563,900,1578,885,1578,860,1602,835,1760,835,
                 1782,857,1903,857,1903,1046,1704,1046,1688,1062,1593,1062,stroke=2f)

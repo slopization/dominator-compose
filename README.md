@@ -68,6 +68,8 @@ StudioHud(
 )
 ```
 
+The HUD fills whatever space you give it. The sight stays in the center, and the side panels follow the corners in wide, square, and tall layouts.
+
 Pass `startup = false` to skip the 18-second startup. Changing `values` updates the HUD in place, while changing the mode plays the sequence again.
 
 ## Modes

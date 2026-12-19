@@ -29,13 +29,12 @@ private val violet = Color(0xffbe0adc)
 private val amber = Color(0xfff5a623)
 private val tick = Color(0xff2b3a4e)
 private val origin = Offset.Zero
-private val canvas = Rect(-440f,-248f,440f,248f)
 
 // The bundled Roboto Condensed is its italic cut; this shears it upright.
 private val upright = Matrix().apply { values[Matrix.SkewX] = .21f }
 
 /**
- * Standalone 16:9 overlay inspired by UI Studio's Dominator compilation. It reports [values] in the style of [mode].
+ * Standalone overlay inspired by UI Studio's Dominator compilation. It fills any shape of space and reports [values] in the style of [mode].
  * The sight loads for a slightly different time on every play before the gauge opens.
  * Changing [values] updates the display in place; changing [mode] plays the sequence again.
  */
@@ -76,11 +75,12 @@ internal fun StudioFrame(
     val layers = List(32) { rememberGraphicsLayer() }
     val field = remember { Field() }
     Canvas(modifier.fillMaxSize().semantics { contentDescription = "Dominator, ${mode.name} ${(if (mode == StudioMode.SG) values.targets else listOf(values.reading)).joinToString()}" }) {
-        val factor = min(size.width/880f, size.height/495f)
+        if (size.minDimension <= 0f) return@Canvas
+        val view = viewFor(size.width/size.height)
         translate(center.x, center.y) {
-            scale(factor, origin) {
-                clipRect(-440f,-247.5f,440f,247.5f) {
-                    val kit = Kit(type, condensed, layers, field)
+            scale(size.width/view.width, origin) {
+                clipRect(view.left,view.top,view.right,view.bottom) {
+                    val kit = Kit(type, condensed, layers, field, view)
                     val f = frame()
                     fun panel(mode: StudioMode, values: StudioValues) = StudioPanel(this, mode, values, f-mode.delay-wait(mode), kit, wait = wait(mode))
                     fun startup(f: Int) = StudioPanel(this, StudioMode.Paralyzer, values, f, kit, boot = true)
@@ -95,16 +95,49 @@ internal fun StudioFrame(
     }
 }
 
+/** The picture is laid out for 16:9, this far from the center to its edges. */
+private val drawn = Offset(440f,247.5f)
+
+// The points of the side panels nearest to the sight. Each keeps at least the distance it has at 16:9.
+private val nearest = listOf(Offset(339.6f,137.5f), Offset(334f,62f), Offset(376f,0f), Offset(311f,33f), Offset(298f,87f), Offset(258f,209f))
+
+/**
+ * The part of the HUD's plane that a window of this [aspect] ratio shows. Wider windows show more at the sides.
+ * Taller ones come closer instead, as far as the side panels, which follow the window's corners, stay clear of the sight.
+ */
+internal fun viewFor(aspect: Float): Rect {
+    fun around(half: Float) = Rect(-half,-half/aspect,half,half/aspect)
+    if (aspect >= drawn.x/drawn.y) return around(drawn.y*aspect)
+    var close = 300f
+    var far = drawn.x
+    repeat(16) {
+        val half = (close+far)/2
+        val shift = Offset(half,half/aspect)-drawn
+        if (nearest.all { (it+shift).getDistance() >= it.getDistance() }) far = half else close = half
+    }
+    return around(far)
+}
+
 /** Seeded point clouds shared by every frame. */
 private class Field {
     private val random = Random(42)
     val squares = List(111) { Offset(random.nextFloat()*880f, random.nextFloat()*495f) }
     // Background dot grid, outside the aperture only.
-    val grid = buildList {
-        for (i in -12..12) for (j in -10..10) {
-            val p = Offset(i*38f-2f, j*25.4f+13f)
-            if (p.getDistance() > 196f) add(p)
+    private var covered = Rect.Zero
+    private var dots = emptyList<Offset>()
+    fun grid(view: Rect): List<Offset> {
+        if (view != covered) {
+            covered = view
+            val columns = ceil(view.right/38f).toInt()
+            val rows = ceil(view.bottom/25.4f).toInt()
+            dots = buildList {
+                for (i in -columns..columns) for (j in -rows..rows) {
+                    val p = Offset(i*38f-2f, j*25.4f+13f)
+                    if (p.getDistance() > 196f) add(p)
+                }
+            }
         }
+        return dots
     }
     // Bright landmasses on the globe: x, y, radius.
     val land = listOf(
@@ -134,7 +167,7 @@ private fun Offset.turned(degrees: Float): Offset {
     return Offset(r*sin((longitude+half/2).mod(half)-half/2),y)
 }
 
-private class Kit(val type: TextMeasurer, val condensed: FontFamily, val layers: List<GraphicsLayer>, val field: Field) {
+private class Kit(val type: TextMeasurer, val condensed: FontFamily, val layers: List<GraphicsLayer>, val field: Field, val view: Rect) {
     var used = 0
 }
 
@@ -167,6 +200,9 @@ private fun shade(f: Int) = when (f) {
 private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: StudioValues, val f: Int, val kit: Kit, val boot: Boolean = false, val wait: Int = 0) : DrawScope by scope {
     val time = f / STUDIO_FPS.toFloat()
     val field = kit.field
+    val view = kit.view
+    // How far the window's edges are from where they are at 16:9.
+    val shift = Offset(view.right,view.bottom)-drawn
     val scanFrame = f - mode.scan
     val rescan = if (mode != StudioMode.Warning) Int.MIN_VALUE
         else values.updates.indices.map(::updateFrame).lastOrNull { f >= it-85 }?.let { f-it } ?: Int.MIN_VALUE
@@ -200,7 +236,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
     fun clipPath(path: Path, block: () -> Unit) = withTransform({ clipPath(path) }) { block() }
 
     /** Draws [block] through a layer covering only [area]; blurring the whole canvas is far too slow. */
-    fun soft(blur: Float, alpha: Float = 1f, area: Rect = canvas, block: () -> Unit) {
+    fun soft(blur: Float, alpha: Float = 1f, area: Rect = view, block: () -> Unit) {
         if (alpha <= 0f) return
         if (blur < .05f && alpha >= 1f || kit.used >= kit.layers.size) return block()
         val layer = kit.layers[kit.used++]
@@ -292,38 +328,31 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             else -> {
                 // Adding the two keeps whatever they have in common at full strength.
                 val canvas = drawContext.canvas
-                val area = Rect(-440f,-248f,440f,248f)
-                canvas.saveLayer(area,Paint())
+                canvas.saveLayer(view,Paint())
                 for ((panel,alpha) in listOf(last to 1-share, this to share)) {
-                    canvas.saveLayer(area,Paint().apply { this.alpha = alpha; blendMode = BlendMode.Plus })
+                    canvas.saveLayer(view,Paint().apply { this.alpha = alpha; blendMode = BlendMode.Plus })
                     panel.scene()
                     canvas.restore()
                 }
                 canvas.restore()
             }
         }
-        if (shade > 0f) drawRect(Color.Black.copy(shade),Offset(-440f,-248f),Size(880f,496f))
-        if (f in 1523..1529) drawRect(Color.White.copy(f.track(1523 to 0f, 1524 to .13f, 1525 to .37f, 1526 to .48f, 1527 to .37f, 1528 to .13f, 1529 to 0f)),Offset(-440f,-248f),Size(880f,496f))
+        if (shade > 0f) drawRect(Color.Black.copy(shade),view.topLeft,view.size)
+        if (f in 1523..1529) drawRect(Color.White.copy(f.track(1523 to 0f, 1524 to .13f, 1525 to .37f, 1526 to .48f, 1527 to .37f, 1528 to .13f, 1529 to 0f)),view.topLeft,view.size)
     }
 
     fun scene() {
         if (f < 28) return
         val warm = if (mode == StudioMode.Decomposer) turned else 0f
         if (warm > 0f) drawRect(Brush.radialGradient(.12f to Color(0xff060000), .24f to Color(0xff0f0001), .4f to Color(0xff2d0001), .6f to Color(0xff540000), .68f to Color(0xff5a0001),
-            center=origin, radius=500f), Offset(-440f,-248f), Size(880f,496f), alpha=warm)
+            center=origin, radius=500f), view.topLeft, view.size, alpha=warm)
 
         val focus = if (f in 238..328) f.track(238 to 0f, 247 to 1.3f, 319 to 1.3f, 326 to 0f) else 0f
         val bright = 1-.28f*focus
-        ring(394f,lerp(aqua,coral,turned*(1-warm)).copy(.075f),107f)
-        if (f >= 32) {
-            // The outer ticks close in with the rings, hold, and open again.
-            val spread = f.track(32 to 1.45f, 38 to 1.28f, 42 to 1.1f, 44 to .965f, 46 to .86f, 48 to .8f, 52 to .785f, 58 to .75f, 60 to .755f,
-                62 to .8f, 64 to .86f, 66 to .91f, 68 to .945f, 70 to .97f, 72 to .988f, 76 to 1f)
-            scale(spread,origin) {
-                ticks(347f,300,30f,tick.copy(.34f*(1-warm*.6f)),3f)
-                ticks(341f,300,3f,tick.copy(.55f*(1-warm*.6f)),3f)
-                rotate(f*.155f,origin) { ticks(384f,250,62f,tick.copy(.42f*(1-warm*.6f)),3.6f) }
-            }
+        if (shift.x <= 0f) surround(warm)
+        // In a wide window each half follows its side. The cut lies beyond the top and bottom edges.
+        else for (side in listOf(-1f,1f)) translate(side*shift.x,0f) {
+            clipRect(min(0f,side*view.right),view.top,max(0f,side*view.right),view.bottom) { surround(warm) }
         }
         soft(focus,bright) { aperture() }
         if (f in 62..106) {
@@ -333,23 +362,23 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
             soft(0f,f.track(61 to 0f, 65 to .28f, 66 to .34f, 68 to .5f, 70 to .65f, 72 to .8f, 74 to .9f, 77 to 1f, 91 to 1f, 94 to .75f, 97 to .58f, 100 to .42f, 103 to .22f, 107 to 0f)) { scale(zoom,origin) { sibyl() } }
         }
         if (f in 91..330) wave((f-91)%30)
-        if (f in 94..330) soft(focus*.4f,area=if (f < 180) canvas else Rect(-180f,-180f,180f,180f)) { activation() }
+        if (f in 94..330) soft(focus*.4f,area=if (f < 180) view else Rect(-180f,-180f,180f,180f)) { activation() }
         if (f >= 166) {
-            soft(focus,bright,Rect(-440f,-248f,-305f,-110f)) {
+            corner(-1,-1) { soft(focus,bright,Rect(-440f,-248f,-305f,-110f)) {
                 translate(-372.6f,-178.7f) { scale(f.track(166 to .05f, 167 to .1f, 168 to .17f, 169 to .26f, 170 to .35f, 171 to .44f, 172 to .54f, 173 to .63f, 174 to .71f, 175 to .79f, 176 to .86f, 177 to .91f, 178 to .95f, 179 to .98f, 180 to 1f),origin) { position() } }
-            }
-            if (f >= 168) translate(f.track(168 to 108f, 170 to 84f, 172 to 60f, 174 to 37f, 176 to 19f, 177 to 11f, 178 to 6f, 179 to 2f, 180 to 0f),
-                f.track(168 to -30f, 170 to -23f, 172 to -16f, 174 to -11f, 176 to -5f, 178 to -2f, 180 to 0f)) { menu() }
+            } }
+            if (f >= 168) corner(1,1) { translate(f.track(168 to 108f, 170 to 84f, 172 to 60f, 174 to 37f, 176 to 19f, 177 to 11f, 178 to 6f, 179 to 2f, 180 to 0f),
+                f.track(168 to -30f, 170 to -23f, 172 to -16f, 174 to -11f, 176 to -5f, 178 to -2f, 180 to 0f)) { menu() } }
         }
         if (f >= 172) identity(focus)
-        if (f >= 121) translate(-401f+f.track(121 to -60f, 122 to -50f, 123 to -38f, 124 to -27f, 125 to -17f, 126 to -8f, 127 to -2f, 128 to 0f),0f) { sibyl() }
-        if (f in 240..325) settings()
+        if (f >= 121) corner(-1,1) { translate(-401f+f.track(121 to -60f, 122 to -50f, 123 to -38f, 124 to -27f, 125 to -17f, 126 to -8f, 127 to -2f, 128 to 0f),0f) { sibyl() } }
+        if (f in 240..325) corner(-1,1) { settings() }
         if (f >= 339) {
             val dock = f.track(369 to 0f, 370 to .08f, 371 to .2f, 372 to .34f, 373 to .47f, 374 to .61f, 375 to .76f, 376 to .88f, 377 to .96f, 379 to 1f)
             val grow = f.track(338 to 0f, 340 to .325f, 341 to .48f, 342 to .633f, 343 to .8f, 344 to .95f, 345 to 1.08f, 346 to 1.18f, 347 to 1.24f, 349 to 1.29f, 352 to 1.3f,
                 369 to 1.3f, 372 to 1.33f, 374 to 1.2f, 376 to 1.08f, 378 to 1f)
             val spin = f.track(338 to -190f, 341 to -110f, 343 to -62f, 344 to -40f, 345 to -25f, 346 to -12f, 347 to -5f, 349 to 0f)
-            translate(-339.6f*dock,137.5f*dock) {
+            translate((-339.6f-shift.x)*dock,(137.5f+shift.y)*dock) {
                 rotate(spin,origin) {
                     scale(grow,origin) { soft(1.5f*f.track(368 to 0f,372 to 1f,377 to 0f),f.track(338 to 0f, 341 to .25f, 343 to .5f, 345 to .7f, 347 to 1f),area=Rect(-132f,-132f,132f,132f)) { globe() } }
                 }
@@ -359,8 +388,25 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
         if (f >= 450) sights()
     }
 
+    /** The broad ticked bands behind the side panels. */
+    fun surround(warm: Float) {
+        ring(394f,lerp(aqua,coral,turned*(1-warm)).copy(.075f),107f)
+        if (f < 32) return
+        // The outer ticks close in with the rings, hold, and open again.
+        val spread = f.track(32 to 1.45f, 38 to 1.28f, 42 to 1.1f, 44 to .965f, 46 to .86f, 48 to .8f, 52 to .785f, 58 to .75f, 60 to .755f,
+            62 to .8f, 64 to .86f, 66 to .91f, 68 to .945f, 70 to .97f, 72 to .988f, 76 to 1f)
+        scale(spread,origin) {
+            ticks(347f,300,30f,tick.copy(.34f*(1-warm*.6f)),3f)
+            ticks(341f,300,3f,tick.copy(.55f*(1-warm*.6f)),3f)
+            rotate(f*.155f,origin) { ticks(384f,250,62f,tick.copy(.42f*(1-warm*.6f)),3.6f) }
+        }
+    }
+
+    /** Draws [block] as far from the window's left or right and top or bottom edges as it is at 16:9. */
+    fun corner(x: Int, y: Int, block: () -> Unit) = translate(x*shift.x,y*shift.y,block)
+
     fun aperture() {
-        if (f >= 38) drawPoints(field.grid,PointMode.Points,frost.copy(.2f),1f,StrokeCap.Round)
+        if (f >= 38) drawPoints(field.grid(view),PointMode.Points,frost.copy(.2f),1f,StrokeCap.Round)
         // The rings collapse quickly, hold, then open and settle. The outermost never reopens; it grows out of the center.
         val outer = f.track(39 to .21f, 40 to .44f, 41 to .58f, 42 to .67f, 43 to .74f, 44 to .79f, 46 to .87f, 48 to .92f, 50 to .957f, 52 to .98f, 56 to 1f)
         val inner = f.track(34 to 2.46f, 36 to 2.12f, 38 to 1.75f, 39 to 1.56f, 40 to 1.38f, 41 to 1.2f, 42 to 1.04f, 43 to .89f, 44 to .76f, 45 to .65f, 46 to .57f, 47 to .516f, 48 to .5f, 50 to .49f, 53 to .457f, 55 to .452f, 58 to .452f,
@@ -411,7 +457,8 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
     }
 
     fun wave(age: Int) {
-        val r = age.track(0 to 10f, 3 to 106f, 5 to 178f, 7 to 239f, 9 to 293f, 11 to 339f, 14 to 397f, 16 to 429f, 18 to 457f, 22 to 506f)
+        // It crosses the whole window in the same time.
+        val r = (1+age/22f*(max(1f,view.bottomRight.getDistance()/drawn.getDistance())-1))*age.track(0 to 10f, 3 to 106f, 5 to 178f, 7 to 239f, 9 to 293f, 11 to 339f, 14 to 397f, 16 to 429f, 18 to 457f, 22 to 506f)
         if (age !in 3..21) return
         for (i in -20..20) {
             val y = r*i*.031f
@@ -510,9 +557,10 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
         if (f > 174) return
         // One large block leads the rest in from the right.
         if (f in 93..150) {
-            val x = f.track(92 to 450f, 94 to 391f, 96 to 340f, 98 to 296f, 100 to 262f, 102 to 231f, 104 to 206f, 106 to 183f, 110 to 148f, 114 to 122f, 118 to 99f,
+            val from = f.track(92 to 450f, 94 to 391f, 96 to 340f, 98 to 296f, 100 to 262f, 102 to 231f, 104 to 206f, 106 to 183f, 110 to 148f, 114 to 122f, 118 to 99f,
                 124 to 64f, 130 to 42f, 150 to 20f)
             val y = f.track(92 to -180f, 94 to -149f, 96 to -123f, 98 to -101f, 100 to -84f, 102 to -70f, 104 to -57f, 106 to -44f, 110 to -26f, 114 to -11f, 118 to -2f, 150 to 0f)
+            val x = from+max(0f,shift.x)*f.ramp(150,92)
             val half = f.track(94 to 41f, 97 to 36f, 100 to 30f, 106 to 22f, 112 to 16f, 120 to 13f, 150 to 6f)
             drawRect(Color(0xff8df3ee).copy(f.track(118 to 1f, 124 to .45f, 150 to 0f)),Offset(x-half,y-half),Size(2*half,2*half))
         }
@@ -624,8 +672,8 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
     fun identity(blur: Float) {
         // Centered while it loads, then thrown down to the lower right.
         val x = f.track(333 to 2f, 334 to 34f, 335 to 72f, 336 to 104f, 337 to 124f, 338 to 165f, 339 to 193f, 340 to 219f, 341 to 238f,
-            342 to 258f, 343 to 278f, 344 to 295f, 346 to 328f, 348 to 350f, 351 to 355.3f)
-        val y = f.track(333 to 2f, 334 to 26f, 335 to 52f, 338 to 88f, 341 to 124f, 344 to 148f, 347 to 168f, 350 to 173.1f)
+            342 to 258f, 343 to 278f, 344 to 295f, 346 to 328f, 348 to 350f, 351 to 355.3f)*(1+shift.x/355.3f)
+        val y = f.track(333 to 2f, 334 to 26f, 335 to 52f, 338 to 88f, 341 to 124f, 344 to 148f, 347 to 168f, 350 to 173.1f)*(1+shift.y/173.1f)
         val tilt = f.track(328 to 0f, 329 to 4f, 330 to 7f, 331 to 9f, 332 to 13f, 333 to 16f, 334 to 20f, 336 to 27f, 340 to 28f, 344 to 24f, 350 to 18f)
         val w = f.track(232 to 1f, 236 to .97f, 240 to .92f, 244 to .89f, 334 to .89f, 336 to .85f, 341 to .8f, 344 to .77f, 346 to .65f, 348 to .61f, 350 to .593f)
         val h = f.track(232 to 1f, 236 to .97f, 240 to .92f, 244 to .89f, 334 to .89f, 341 to .84f, 350 to .83f)
@@ -813,13 +861,14 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: St
     fun dials() {
         val active = if (mode == StudioMode.Eliminator) 1 else if (mode == StudioMode.Decomposer) 2 else 0
         val progress = if (active == 0) 0f else if (active == 2) f.ease(1538,1551) else f.ease(1073,1088)
-        val homes = listOf(Offset(356f,-173f),Offset(334f,-62f),Offset(412f,-58f))
+        val to = Offset(shift.x,-shift.y)
+        val homes = listOf(Offset(356f,-173f)+to,Offset(334f,-62f)+to,Offset(412f,-58f)+to)
         val sizes = listOf(1f,.47f,.56f)
         for (id in if (f < 400) listOf(0,1,2) else listOf(1,2,0)) {
             if (id != 0 && f < 393) continue
             val slot = (id-active+3)%3
             // The dials orbit one another as they trade places.
-            val middle = androidx.compose.ui.geometry.lerp(homes[id],homes[slot],.5f)-Offset(367f,-98f)
+            val middle = androidx.compose.ui.geometry.lerp(homes[id],homes[slot],.5f)-Offset(367f,-98f)-to
             val home = androidx.compose.ui.geometry.lerp(homes[id],homes[slot],progress)+middle*(28f*sin(PI.toFloat()*progress)/middle.getDistance())
             // How nearly this is the large dial. It is sharp; the small ones are out of focus.
             val large = if (slot == 0) (if (active == 0) 1f else progress) else if (id == 0) 1-progress else 0f
