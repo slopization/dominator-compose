@@ -23,14 +23,50 @@ class StudioTest {
         assertEquals(cuts.last(), STUDIO_END)
         assertEquals(
             listOf("45.62", "27.10", "27.10", "7.0", "7.0", "0.0"),
-            listOf(3858, 3873, 4183, 4198, 4507, 4522).map(::warningReading)
+            listOf(3858, 3873, 4183, 4198, 4507, 4522).map { warningReading(StudioMode.Warning.values, it) }
         )
     }
 
-    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, check: (Int, ByteArray) -> Unit) {
+    @Test
+    fun coefficientsChooseTheirMode() {
+        val expected = listOf(
+            Triple(0.0, StudioMode.Zero, "0"), Triple(39.999, StudioMode.Zero, "39.99"), Triple(40.0, StudioMode.Warning, "40.00"),
+            Triple(99.999, StudioMode.Warning, "99.99"), Triple(100.0, StudioMode.Paralyzer, "100.00"), Triple(187.4, StudioMode.Paralyzer, "187.40"),
+            Triple(299.999, StudioMode.Paralyzer, "299.99"), Triple(300.0, StudioMode.Eliminator, "300.00"), Triple(1024.5, StudioMode.Eliminator, "1024.50")
+        )
+        for ((coefficient, mode, reading) in expected) {
+            assertEquals(mode, studioModeFor(coefficient))
+            assertEquals(reading, studioValuesFor(coefficient).reading)
+        }
+        for (bad in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) assertFailsWith<IllegalArgumentException> { studioModeFor(bad) }
+    }
+
+    @Test
+    fun updatesReplaceTheReading() {
+        val none = StudioValues("88.8")
+        assertEquals("88.8", warningReading(none, 4600))
+        val mixed = StudioValues("88", updates = listOf("120.5", "CLEAR", "3", "2", "1"))
+        assertEquals(listOf("88", "120.5", "CLEAR", "3", "2", "1"), listOf(3858, 3873, 4198, 4522, 4847, 5171).map { warningReading(mixed, it) })
+        assertFailsWith<IllegalArgumentException> { StudioValues(area = 100) }
+        assertFailsWith<IllegalArgumentException> { StudioValues(targets = List(7) { "1" }) }
+    }
+
+    @Test
+    fun arbitraryValuesRender() {
+        val officer = StudioOfficer("AKANE TSUNEMORI-KOGAMI THE SECOND", "Detective", id = "X-1", serial = "987654321-000042", control = "99", department = "MWPSB")
+        val readings = listOf("", "7", "0.5", "187.4", "1024.50", "123456789.1234", "F", "OFFLINE", "A.B", "NOT A NUMBER AT ALL")
+        for (mode in StudioMode.entries) for (reading in readings) {
+            val values = StudioValues(reading, "1000", listOf("12", "", "LOST"), List(3) { reading }, "STAND DOWN", "Access Granted", 47, "FFFF", officer)
+            render(mode, listOf(192, 210, 280, mode.scan+35, mode.scan+53, mode.scan+65, mode.start+400), 440, values) { _, _ -> }
+        }
+        for (role in listOf("", "I", "감시관", "CHIEF OF THE BUREAU"))
+            render(StudioMode.Paralyzer, 190..198, 440, StudioValues("1", officer = StudioOfficer(role = role))) { _, _ -> }
+    }
+
+    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, check: (Int, ByteArray) -> Unit) {
         val frame = mutableIntStateOf(0)
         val scene = ImageComposeScene(width, width*9/16) {
-            StudioFrame(mode, Modifier.background(Color.Black)) { frame.intValue }
+            StudioFrame(mode, Modifier.background(Color.Black), values) { frame.intValue }
         }
         try {
             for (i in frames) {

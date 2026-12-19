@@ -33,37 +33,51 @@ private val canvas = Rect(-440f,-248f,440f,248f)
 // The bundled Roboto Condensed is its italic cut; this shears it upright.
 private val upright = Matrix().apply { values[Matrix.SkewX] = .21f }
 
-/** Standalone 16:9 overlay inspired by UI Studio's Dominator compilation. */
+/**
+ * Standalone 16:9 overlay inspired by UI Studio's Dominator compilation. It reports [values] in the style of [mode].
+ * Changing [values] updates the display in place; changing [mode] plays the sequence again.
+ */
 @Composable
-fun StudioHud(mode: StudioMode, modifier: Modifier = Modifier, startup: Boolean = true) {
+fun StudioHud(mode: StudioMode, modifier: Modifier = Modifier, startup: Boolean = true, values: StudioValues = mode.values) {
     val timer = remember(mode, startup) { Animatable(0f) }
+    // Long enough for every update to play before the idle part repeats.
+    val length = if (mode == StudioMode.Warning) max(60*STUDIO_FPS,updateFrame(values.updates.size)-mode.start) else 60*STUDIO_FPS
     LaunchedEffect(timer) {
-        val duration = (if (startup) BOOT_FRAMES else 0) + 60 * STUDIO_FPS
+        val duration = (if (startup) BOOT_FRAMES else 0) + length
         timer.animateTo(duration.toFloat(), tween(duration * 1000 / STUDIO_FPS, easing = LinearEasing))
         timer.animateTo(duration + 720f, infiniteRepeatable(tween(24000, easing = LinearEasing)))
     }
-    StudioFrame(mode, modifier) {
+    StudioFrame(mode, modifier, values, lingering = null) {
         val elapsed = timer.value.toInt()
         if (startup && elapsed < BOOT_FRAMES) elapsed
         else mode.start + elapsed - (if (startup) BOOT_FRAMES else 0)
     }
 }
 
+/** Reports any crime [coefficient] in the mode it calls for. */
 @Composable
-internal fun StudioFrame(mode: StudioMode, modifier: Modifier, frame: () -> Int) {
+fun StudioHud(coefficient: Double, modifier: Modifier = Modifier, startup: Boolean = true) =
+    StudioHud(studioModeFor(coefficient), modifier, startup, studioValuesFor(coefficient))
+
+/** [lingering] is the chapter whose sights are still fading when this one begins. */
+@Composable
+internal fun StudioFrame(
+    mode: StudioMode, modifier: Modifier, values: StudioValues = mode.values,
+    lingering: StudioMode? = StudioMode.entries.getOrNull(mode.ordinal-1), frame: () -> Int
+) {
     val type = rememberTextMeasurer(512)
     val condensed = FontFamily(listOf(300, 400, 500).map {
         Font(Res.font.robotocondensed, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
     })
     val layers = List(14) { rememberGraphicsLayer() }
     val field = remember { Field() }
-    Canvas(modifier.fillMaxSize().semantics { contentDescription = "Dominator, ${mode.name} ${mode.reading}" }) {
+    Canvas(modifier.fillMaxSize().semantics { contentDescription = "Dominator, ${mode.name} ${(if (mode == StudioMode.SG) values.targets else listOf(values.reading)).joinToString()}" }) {
         val factor = min(size.width/880f, size.height/495f)
         translate(center.x, center.y) {
             scale(factor, origin) {
                 clipRect(-440f,-247.5f,440f,247.5f) {
                     val kit = Kit(type, condensed, layers, field)
-                    StudioPanel(this, mode, frame(), kit).draw()
+                    StudioPanel(this, mode, values, frame(), kit).draw(lingering)
                 }
             }
         }
@@ -113,10 +127,11 @@ private class Kit(val type: TextMeasurer, val condensed: FontFamily, val layers:
     var used = 0
 }
 
+// The officer's serial number takes the place of the #.
 private val filler = listOf(
     "SYSTEM INITIALIZATION COMPLETE DATA STREAM CONNECTED TO SIBYL",
     "DOMINATOR PLATFORM SESSION VALIDATED",
-    "IDENTITY CHECK PASSED INSPECTOR RECORD 001568-003 LOADED",
+    "IDENTITY CHECK PASSED INSPECTOR RECORD # LOADED",
     "AREA INFORMATION RECEIVED FROM PUBLIC SAFETY BUREAU NODE",
     "COMMUNICATION STATUS ONLINE, LATENCY WITHIN TOLERANCE, RELAY OPEN",
     "CYMATIC SCAN MODULE STANDING BY",
@@ -128,12 +143,12 @@ private val filler = listOf(
     ""
 )
 
-private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, val kit: Kit) : DrawScope by scope {
+private class StudioPanel(scope: DrawScope, val mode: StudioMode, val values: StudioValues, val f: Int, val kit: Kit) : DrawScope by scope {
     val time = f / STUDIO_FPS.toFloat()
     val field = kit.field
     val scanFrame = f - mode.scan
     val rescan = if (mode != StudioMode.Warning) Int.MIN_VALUE
-        else rescans.lastOrNull { f >= it-84 }?.let { f-it } ?: Int.MIN_VALUE
+        else values.updates.indices.map(::updateFrame).lastOrNull { f >= it-84 }?.let { f-it } ?: Int.MIN_VALUE
     // How far the interface has turned from its usual color to the alert color.
     val turned = when (mode) {
         StudioMode.Decomposer -> f.ramp(1523,1527)
@@ -170,15 +185,31 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         clipRect(area.left,area.top,area.right,area.bottom) { translate(area.left,area.top) { drawLayer(layer) } }
     }
 
+    fun measure(s: String, weight: Int, font: FontFamily) = kit.type.measure(s,
+        TextStyle(color=frost, fontSize=40.sp, fontFamily=font, fontWeight=FontWeight(weight)), softWrap=false, maxLines=1, density=Density(1f))
+
+    /** How wide [s] is when set like [sample], which spans [width], without exceeding [limit]. */
+    fun extent(s: String, sample: String, width: Float, limit: Float, weight: Int = 400, font: FontFamily = kit.condensed) =
+        min(limit,if (s == sample) width else width*measure(s,weight,font).size.width/measure(sample,weight,font).size.width)
+
+    /** A [label] for text that can vary, in the proportions [sample] has when it spans [width]. */
+    fun fitted(s: String, sample: String, x: Float, y: Float, cap: Float, width: Float, limit: Float, color: Color = frost, weight: Int = 400,
+               font: FontFamily = kit.condensed, centered: Boolean = false, typed: Int = s.length) {
+        if (s.isEmpty()) return
+        val span = extent(s,sample,width,limit,weight,font)
+        // Letters narrow by up to a quarter, then shrink.
+        val squeeze = span/extent(s,sample,width,Float.MAX_VALUE,weight,font)
+        val left = if (centered) x-span/2 else x
+        label(s,left,y,cap*min(1f,squeeze/.75f),color,left+span,weight,font,typed=typed)
+    }
+
     /** Text fitted to measured caps height and horizontal extent. */
     fun label(s: String, x: Float, y: Float, cap: Float, color: Color = frost, right: Float? = null,
               weight: Int = 400, font: FontFamily = kit.condensed, centered: Boolean = false, typed: Int = s.length) {
         if (s.isEmpty() || typed <= 0) return
-        fun measure(s: String) = kit.type.measure(s, TextStyle(color=frost, fontSize=40.sp, fontFamily=font, fontWeight=FontWeight(weight)),
-            softWrap=false, maxLines=1, density=Density(1f))
-        val layout = measure(s)
+        val layout = measure(s,weight,font)
         // Letters being typed take their final places at once.
-        val visible = if (typed < s.length) measure(s.take(typed)) else layout
+        val visible = if (typed < s.length) measure(s.take(typed),weight,font) else layout
         val sy = cap/28.4f
         val slanted = font == kit.condensed
         val sx = right?.let { (it-x)/layout.size.width } ?: sy
@@ -224,7 +255,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         line(color,c-size*.6f,b,c+size*.6f,b,width=size*.15f)
     }
 
-    fun draw() {
+    fun draw(previous: StudioMode?) {
         if (f < 29) return
         val shade = when {
             f in 1340..1420 -> f.track(1345 to 0f, 1362 to .72f, 1368 to .78f, 1420 to 0f)
@@ -282,7 +313,6 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         if (f >= 372) dials()
 
         // A chapter's sights linger while the next one begins.
-        val previous = if (mode.ordinal > 0) StudioMode.entries[mode.ordinal-1] else null
         val linger = when (mode) {
             StudioMode.Eliminator -> 1-f.ramp(988,1020)
             StudioMode.Decomposer -> 1-f.ramp(1348,1368)
@@ -293,7 +323,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         }
         val swapsReticle = mode == StudioMode.Decomposer || mode == StudioMode.Permission
         if (previous != null && linger > 0f) soft(0f,linger) {
-            StudioPanel(this,previous,f,kit).sights(swapsReticle)
+            StudioPanel(this,previous,previous.values,f,kit).sights(swapsReticle)
         }
         if (f >= 450) soft(0f,if (swapsReticle && linger > 0f) (1-linger).pow(2) else 1f) { sights(true) }
 
@@ -568,33 +598,38 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
             moveTo(l,-77.3f); lineTo(-22f,-77.3f); lineTo(-22f,-71f); lineTo(-24f,-70f); lineTo(-24f,-63f); lineTo(-22f,-62f)
             lineTo(-22f,-56.3f); lineTo(l+3,-56.3f); lineTo(l+3,-60f); lineTo(l,-61f); lineTo(l,-69f); lineTo(l+2,-71f); close()
         },lerp(teal,ink,turned))
-        label("TSNo:001568-003",-127f,-66.6f,9f,lerp(frost,Color(0xff3a0c08),turned*.6f),-34f,500)
+        val officer = values.officer
+        fitted("TSNo:${officer.serial}","TSNo:001568-003",-127f,-66.6f,9f,93f,100f,lerp(frost,Color(0xff3a0c08),turned*.6f),500)
         if (f < 178) return
         for (o in listOf(-5f,0f)) line(ink,o,-62.6f,o+4,-58.6f,o,-54.6f,width=2f)
-        label("ID-CTRL:0457",8f,-58.6f,8.6f,right=80f)
+        fitted("ID-CTRL:${officer.control}","ID-CTRL:0457",8f,-58.6f,8.6f,72f,108f)
         line(frost.copy(.85f),-117f,-46.9f,-117f+230f*f.ramp(177,183),-46.9f,width=.8f)
         line(frost,119f,-74f,128f,-74f,128f,-65f,width=1.6f)
         line(frost,-129f,63f,-129f,72f,-120f,72f,width=1.6f)
         line(frost,128f,63f,128f,72f,119f,72f,width=1.6f)
-        if (f >= 184) label("CRIMINAL INVESTIGATION DEPARTMENT",-117f,-35f,8f,right=69f)
+        if (f >= 184) fitted(officer.department,"CRIMINAL INVESTIGATION DEPARTMENT",-117f,-35f,8f,186f,230f)
         if (f >= 187) { marked("NAME",-115.5f,-20.6f); marked("ID",3f,-20.6f) }
-        if (f >= 188) label("ARATA SHINDO",-116f,-9.8f,7.2f,right=-57.7f)
-        if (f >= 189) label("00475-AEMS-47395-1",2f,-10.3f,6.4f,right=84f)
+        if (f >= 188) fitted(officer.name,"ARATA SHINDO",-116f,-9.8f,7.2f,58.3f,110f)
+        if (f >= 189) fitted(officer.id,"00475-AEMS-47395-1",2f,-10.3f,6.4f,82f,114f)
         if (f >= 191) {
             marked("POSITION",-115.5f,10.8f)
-            val role = if (mode == StudioMode.Warning && f >= 3270) "ENFORCER" else "INSPECTOR"
-            if (f < 194) {
+            val title = if (mode == StudioMode.Warning && f >= 3270) officer.role else officer.formerRole
+            val role = title.uppercase()
+            val wide = min(130f,15.25f*role.length)
+            if (!stencil.covers(role)) {
+                fitted(title,"INSPECTOR",-116f,29.3f,18.4f,130f,130f,ink,500,FontFamily.SansSerif)
+            } else if (f < 194) {
                 // Letters arrive from the right, the next one always in flight.
-                val landed = f.track(190 to 0f, 191 to 2f, 192 to 4f, 193 to 6f, 194 to 8f).toInt()
-                val pitch = 130f/9
-                for (i in 0..landed) {
+                val landed = (f.track(190 to 0f, 191 to 2f, 192 to 4f, 193 to 6f, 194 to 8f)*role.length/9).toInt()
+                val pitch = wide/max(1,role.length)
+                for (i in 0..min(landed,role.lastIndex)) {
                     val at = if (i < landed) -116f+i*pitch else f.track(190 to 160f, 191 to 123f, 192 to 83f, 193 to 47f)
                     stencil.draw(this,role[i].toString(),at,29.3f,18.4f,ink,if (role[i] == 'I') null else pitch*.8f,glow=.2f)
                 }
             } else {
                 val picked = f.track(194 to 0f, 195 to .4f, 196 to .75f, 197 to .3f, 198 to 0f)
-                if (f in 195..197) drawRect(lerp(teal,Color(0xffffd9d9),f.ramp(195,196)).copy(picked),Offset(-119f,17f),Size(136f,24f))
-                stencil.draw(this,role,-116f,29.3f,18.4f,ink,if (role.length == 8) 122f else 130f,glow=.2f)
+                if (f in 195..197) drawRect(lerp(teal,Color(0xffffd9d9),f.ramp(195,196)).copy(picked),Offset(-119f,17f),Size(wide+6f,24f))
+                stencil.draw(this,role,-116f,29.3f,18.4f,ink,wide,glow=.2f)
             }
         }
         if (f < 194) return
@@ -626,7 +661,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
                 moveTo(-480f,22f); lineTo(-286f,22f); lineTo(-286f,30f); lineTo(-289f,32f); lineTo(-289f,54f); lineTo(-286f,56f)
                 lineTo(-286f,64.6f); lineTo(-480f,64.6f); close()
             },teal)
-            label("TSNo:001568-003",-466f,42.5f,14f,right=-304f,weight=500)
+            fitted("TSNo:${values.officer.serial}","TSNo:001568-003",-466f,42.5f,14f,162f,172f,weight=500)
             for (o in listOf(-252f,-241f)) line(aqua,o,40f,o+9,49.5f,o,59f,width=3.6f)
             label("ALERT SETTING",-223f,49f,15f,right=-95f,weight=500)
             line(frost,-286f,62.6f,-8f,62.6f,width=1.1f)
@@ -638,7 +673,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
                 val first = (f-247).coerceAtLeast(0)
                 for (i in 0..24) {
                     val y = 81f+i*10.05f
-                    val s = filler[(i+first)%filler.size]
+                    val s = filler[(i+first)%filler.size].replace("#",values.officer.serial)
                     if (i+first < 80) label(s,-416.6f,y,6f,right=-416.6f+s.length*4.1f,weight=500)
                 }
             }
@@ -692,8 +727,8 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         }
         label("AREA",-72f,22.7f,6.6f,right=-51.5f)
         label("LEVEL",-72f,33f,6.6f,right=-48f)
-        plain.draw(this,"02",-75.6f,58.8f,37.5f,frost,50f,stroke=1.7f)
-        label("MODE:00145A",-73f,86f,5.6f,right=-25f)
+        plain.draw(this,values.area.toString().padStart(2,'0'),-75.6f,58.8f,37.5f,frost,50f,stroke=1.7f)
+        fitted("MODE:${values.areaCode}","MODE:00145A",-73f,86f,5.6f,48f,51f)
         line(frost,-20.6f,20.3f,-2.7f,20.3f,width=1f)
         val bar = 67f*level(mode,f)
         val fill = if (warm > 0) amber else if (mode == StudioMode.Permission) lerp(aqua,Color(0xffffc9c4),turned) else aqua
@@ -814,10 +849,9 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         if (mode == StudioMode.Permission && f >= 2702) permission()
         if (scanFrame < 0) return
         if (mode == StudioMode.SG) {
-            val readings = listOf("249.62","278.74","284.78","262.82","296.98","102.98")
             val places = listOf(Offset(-201f,12f),Offset(-183f,-106f),Offset(-81f,-173f),Offset(91f,-181f),Offset(174f,-104f),Offset(202f,18f))
             val delays = listOf(0,4,2,4,6,3)
-            readings.forEachIndexed { i, reading ->
+            values.targets.forEachIndexed { i, reading ->
                 val age = f-2041-delays[i]
                 val out = age.travel()
                 translate(places[i].x*out,places[i].y*out) { gauge(reading,age) }
@@ -825,7 +859,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         } else {
             val travel = scanFrame.travel()
             val home = if (mode == StudioMode.Decomposer) Offset(183.6f,-19f) else Offset(178f,-70f)
-            translate(home.x*travel,home.y*travel) { gauge(mode.reading,scanFrame) }
+            translate(home.x*travel,home.y*travel) { gauge(values.reading,scanFrame) }
         }
     }
 
@@ -936,7 +970,7 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
     fun swarm() {
         val places = listOf(Offset(-89f,-4.5f),Offset(-93f,-45f),Offset(-33.7f,-78f),Offset(33f,-78f),Offset(72.7f,-33.6f),Offset(95f,9.5f))
         if (f < 2118) return
-        places.forEachIndexed { i, place ->
+        places.take(values.targets.size).forEachIndexed { i, place ->
             val age = f-i*4/5+1
             if (age >= 2121) {
                 val size = age.track(2121 to 12f, 2124 to 7f, 2127 to 4.6f, 2131 to 3f, 2135 to 2.24f, 2137 to 1.95f, 2139 to 1.5f, 2141 to 1.2f, 2143 to .82f, 2145 to .5f, 2148 to .31f)
@@ -1057,17 +1091,11 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         line(frost.copy(.18f),-40f,-4f,10f,-4f,width=.5f)
         line(frost.copy(.18f),-46f,1f,-15f,1f,width=.5f)
 
-        val threshold = when (mode) {
-            StudioMode.Eliminator -> "300"
-            StudioMode.Warning -> "40"
-            StudioMode.Zero -> "0"
-            StudioMode.Permission, StudioMode.Decomposer -> ""
-            else -> "100"
-        }
+        val threshold = values.threshold.orEmpty()
         if (threshold.isNotEmpty() && (mode != StudioMode.Zero || t < 44)) {
             val shrink = t.track(38 to 0f, 40 to .1f, 42 to .38f, 44 to .78f, 46 to 1f)
             val left = -3f+31f*shrink
-            val wide = 15.5f*threshold.length*(1-.8f*shrink)
+            val wide = min(46.5f,15.5f*threshold.length)*(1-.8f*shrink)
             if (t in 29..37) drawRect(teal.copy(.75f*(t-29).beat(4)),Offset(-5f,-22f),Size(50f,25f))
             clipRect(-60f,-60f,-5f+52f*t.ramp(24,30)+10*shrink,60f) {
                 label(threshold,left,-10f+19.4f*shrink,21f-16.2f*shrink,frost.copy(1-.2f*shrink),left+wide,300,FontFamily.SansSerif)
@@ -1081,27 +1109,44 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
             label("TARGET",-35.2f,13f,3.9f,right=-18.5f,font=FontFamily.SansSerif)
         }
         if (score.isNotEmpty()) reading(score,t,color)
-        val verdict = if (decompose) "Eliminate Target" else "EXECUTION"
-        label(verdict,-38.6f,23f,5.2f,right=-38.6f+(if (decompose) 52.5f else 35.8f),weight=300,font=FontFamily.SansSerif,typed=(t-83).coerceIn(0,verdict.length))
+        val verdict = values.verdict
+        val (sample,span) = if (decompose) "Eliminate Target" to 52.5f else "EXECUTION" to 35.8f
+        fitted(verdict,sample,-38.6f,23f,5.2f,span,88f,weight=300,font=FontFamily.SansSerif,typed=(t-83).coerceIn(0,verdict.length))
     }
 
     fun reading(score: String, t: Int, color: Color) {
         val sans = FontFamily.SansSerif
-        if (score == "ERROR") {
+        val settled = t >= 58
+        val value = when {
+            mode == StudioMode.Warning && f >= updateFrame(0) -> warningReading(values,f)
+            !score.isNumber() || settled -> score
+            else -> {
+                val rate = when {
+                    mode == StudioMode.Eliminator -> .0067f
+                    mode == StudioMode.Warning -> .035f
+                    score.startsWith("10") -> .015f
+                    else -> .0145f
+                }
+                scaled(score,1-rate*(58-t))
+            }
+        }
+        // Grades are set large like numbers; longer words simply fade in.
+        val grade = !value.isNumber() && value.length <= 3
+        if (!value.isNumber() && !grade) {
             val alpha = t.ramp(48,58)
-            label(score,-34.4f,-12.9f,10.6f,scarlet.copy(alpha),7.5f,500,sans)
-            label(score,-34.4f,-12.9f,10.6f,scarlet.copy(.25f*alpha),7.5f,900,sans)
+            val span = extent(value,"ERROR",41.9f,80f,500,sans)
+            val cap = 10.6f*min(1f,span/extent(value,"ERROR",41.9f,Float.MAX_VALUE,500,sans)/.75f)
+            label(value,-34.4f,-12.9f,cap,scarlet.copy(alpha),-34.4f+span,500,sans)
+            label(value,-34.4f,-12.9f,cap,scarlet.copy(.25f*alpha),-34.4f+span,900,sans)
             return
         }
         val again = rescan > -18 && rescan != Int.MIN_VALUE
-        val grade = score == "A+"
         // The reading grows to double size, flashes, then drops into the dial and blinks three times.
         val size = when {
             again -> rescan.track(-9 to 1f, -8 to 1.06f, -6 to 1.4f, -4 to 1.75f, -1 to 2f, 14 to 2f, 16 to 1.75f, 18 to 1.35f, 20 to 1.1f, 22 to 1f)
             grade -> t.track(49 to 1f, 51 to 1.3f, 53 to 1.75f, 55 to 2f, 76 to 2f, 78 to 1.75f, 80 to 1.3f, 82 to 1.05f, 84 to 1f)
             else -> t.track(48 to 1f, 51 to 1.35f, 54 to 1.75f, 57 to 1.95f, 60 to 2f, 76 to 2f, 78 to 1.75f, 80 to 1.35f, 82 to 1.1f, 84 to 1f)
         }
-        val settled = !again && t >= 58
         val scanned = if (again) rescan.track(-7 to 0f, -1 to .6f, 9 to .6f, 13 to 0f) else t.track(52 to 0f, 56 to .35f, 58 to 0f)
         val judged = if (again) 0f else t.track(56 to 0f, 60 to .55f, 70 to .55f, 74 to 0f)
         val blink = when {
@@ -1111,31 +1156,24 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
             else -> 0f
         }
         val tint = if (t < 50 && !again) frost.copy(t.ramp(43,47)) else lerp(frost,color,blink)
-        val value = when {
-            again || mode == StudioMode.Warning && f >= rescans[0] -> warningReading(f)
-            !score.contains('.') || settled -> score
-            else -> {
-                val rate = when {
-                    mode == StudioMode.Eliminator -> .0067f
-                    mode == StudioMode.Warning -> .035f
-                    score.startsWith("10") -> .015f
-                    else -> .0145f
-                }
-                val n = (score.replace(".","").toInt()*(1-rate*(58-t))).roundToInt()
-                "${n/100}.${(n%100).toString().padStart(2,'0')}"
-            }
-        }
+        val span = if (grade) extent(value,"A+",39.3f,80f,300,sans) else 83.3f
         translate(-38f,2.8f) { scale(size,origin) { translate(38f,-2.8f) {
             for ((box,fade) in listOf(teal to scanned, color to judged)) if (fade > 0f)
-                drawRect(box.copy(fade),Offset(-39f,-21.5f),Size(if (grade) 46f else 90f,26f))
-            if (value.contains('.')) {
+                drawRect(box.copy(fade),Offset(-39f,-21.5f),Size(span+6.7f,26f))
+            if (!grade && value.contains('.')) {
                 val whole = value.substringBefore('.')
                 val part = value.substringAfter('.')
-                label(whole,7f-15.2f*whole.length,-8.3f,22.2f,tint,7f,300,sans)
+                // Digits keep their pitch until the number outgrows the dial.
+                val pitch = min(15.2f,45.6f/whole.length)
+                val tail = min(12.3f,24.6f/part.length)
+                label(whole,7f-pitch*whole.length,-8.3f,22.2f*min(1f,pitch/11.4f),tint,7f,300,sans)
                 drawRect(tint,Offset(12f,.4f),Size(2.4f,2.4f))
-                label(part,23.5f,-6f,17.4f,tint,23.5f+12.3f*part.length,300,sans)
-            } else if (grade) label(value,-35.3f,-7.4f,22f,tint,4f,300,sans)
-            else label(value,34f,-6f,17.4f,tint,46f,300,sans)
+                label(part,23.5f,-6f,17.4f*min(1f,tail/9.2f),tint,23.5f+tail*part.length,300,sans)
+            } else if (grade) label(value,-35.3f,-7.4f,22f,tint,-35.3f+span,300,sans)
+            else {
+                val pitch = min(12f,80f/value.length)
+                label(value,46f-pitch*value.length,-6f,17.4f*min(1f,pitch/9f),tint,46f,300,sans)
+            }
         } } }
     }
 
@@ -1151,8 +1189,8 @@ private class StudioPanel(scope: DrawScope, val mode: StudioMode, val f: Int, va
         if (f < 2710) return
         val sunk = f.track(2709 to 32f, 2710 to 24f, 2711 to 8f, 2712 to 0f)
         clipRect(-200f,-40f,200f,98f) {
-            soft(4f,area=Rect(-170f,40f,170f,102f)) { label("Need Permission",-155f,71f+sunk,30f,c,153f,500,FontFamily.SansSerif) }
-            label("Need Permission",-155f,71f+sunk,30f,c,153f,500,FontFamily.SansSerif)
+            soft(4f,area=Rect(-170f,40f,170f,102f)) { fitted(values.notice,"Need Permission",-1f,71f+sunk,30f,308f,330f,c,500,FontFamily.SansSerif,centered=true) }
+            fitted(values.notice,"Need Permission",-1f,71f+sunk,30f,308f,330f,c,500,FontFamily.SansSerif,centered=true)
         }
     }
 }

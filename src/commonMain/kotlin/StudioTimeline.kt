@@ -4,19 +4,22 @@ import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 // Frame zero is the start of BL_Xc48OuiQ. Chapter offsets are in the player's 30 fps clock.
 internal const val STUDIO_FPS = 30
 internal const val BOOT_FRAMES = 18 * STUDIO_FPS
 
-enum class StudioMode(val reading: String, val start: Int, val scan: Int, val unlock: Int) {
-    Paralyzer("102.98", 540, 632, 711),
-    Eliminator("305.98", 990, 1016, 1095),
-    Decomposer("A+", 1350, 1443, 1566),
-    SG("", 1950, 2040, 2130),
-    Permission("ERROR", 2400, 2459, Int.MAX_VALUE),
-    Zero("0", 2850, 2976, Int.MAX_VALUE),
-    Warning("45.62", 3240, 3354, Int.MAX_VALUE)
+/** The video's chapters. [values] are the readings each one shows there. */
+enum class StudioMode(val values: StudioValues, internal val start: Int, internal val scan: Int, internal val unlock: Int) {
+    Paralyzer(StudioValues("102.98", "100"), 540, 632, 711),
+    Eliminator(StudioValues("305.98", "300"), 990, 1016, 1095),
+    Decomposer(StudioValues("A+", verdict = "Eliminate Target"), 1350, 1443, 1566),
+    SG(StudioValues(threshold = "100", targets = listOf("249.62", "278.74", "284.78", "262.82", "296.98", "102.98")), 1950, 2040, 2130),
+    Permission(StudioValues("ERROR"), 2400, 2459, Int.MAX_VALUE),
+    Zero(StudioValues("0", "0"), 2850, 2976, Int.MAX_VALUE),
+    Warning(StudioValues("45.62", "40", updates = listOf("27.10", "7.0", "0.0"),
+        officer = StudioOfficer(role = "ENFORCER", formerRole = "INSPECTOR")), 3240, 3354, Int.MAX_VALUE)
 }
 
 internal fun Int.ramp(start: Int, end: Int) = ((this - start).toFloat() / (end - start)).coerceIn(0f, 1f)
@@ -33,18 +36,13 @@ internal fun Int.settle(start: Int, end: Int) = (1-2f.pow(-8*ramp(start, end)))/
 internal const val STUDIO_END = 156 * STUDIO_FPS
 internal fun modeAt(frame: Int) = StudioMode.entries.lastOrNull { frame >= it.start } ?: StudioMode.Paralyzer
 
-// The frames at which Warning starts counting down to its next reading.
-internal val rescans = listOf(3858, 4183, 4507)
+/** The frame at which Warning starts counting toward its [index]th update. */
+internal fun updateFrame(index: Int) = 3858+(index*324.5f).roundToInt()
 
-internal fun warningReading(frame: Int): String {
-    val (from, to, start) = when {
-        frame < rescans[0] -> return "45.62"
-        frame < rescans[1] -> Triple(4562, 2710, rescans[0])
-        frame < rescans[2] -> Triple(2710, 700, rescans[1])
-        else -> Triple(700, 0, rescans[2])
-    }
-    val n = from + ((to - from) * frame.ramp(start, start+15)).toInt()
-    return "${n/100}." + if (from == 2710 && frame > start || from == 700) "${n/10%10}" else (n%100).toString().padStart(2,'0')
+internal fun warningReading(values: StudioValues, frame: Int): String {
+    val index = values.updates.indices.lastOrNull { frame >= updateFrame(it) } ?: return values.reading
+    val from = if (index == 0) values.reading else values.updates[index-1]
+    return between(from, values.updates[index], frame.ramp(updateFrame(index), updateFrame(index)+15))
 }
 
 /** Monotone cubic interpolation through measured (frame, value) pairs: smooth, but never past a key. */

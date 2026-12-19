@@ -9,7 +9,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import dev.dominator.hud.*
 
-fun main() = application {
+/** Pass a crime coefficient to show it instead of the compilation: `./gradlew run --args="187.4"`. */
+fun main(args: Array<String>) {
+    val coefficient = args.firstOrNull()?.let {
+        requireNotNull(it.toDoubleOrNull()?.takeIf { n -> n.isFinite() && n >= 0 }) { "Not a crime coefficient: $it" }
+    }
+    launch(coefficient)
+}
+
+private fun launch(coefficient: Double?) = application {
+    var custom by remember { mutableStateOf(coefficient != null) }
     var studio by remember { mutableStateOf(true) }
     var frame by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
@@ -19,6 +28,7 @@ fun main() = application {
     val mode by remember { derivedStateOf { modeAt(frame) } }
     val name by remember { derivedStateOf {
         when {
+            custom -> "$coefficient"
             !studio -> "Classic"
             frame < BOOT_FRAMES -> "Startup"
             else -> mode.name
@@ -31,16 +41,18 @@ fun main() = application {
     }
     Window(
         onCloseRequest = ::exitApplication,
-        title = "Dominator  ·  $name" + (if (studio && paused) "  ·  Frame $frame" else "") +
-            "    |    1 Classic    2 Studio    R Replay    Space Pause    ← → Step    Click Next",
+        title = "Dominator  ·  $name" + (if (studio && !custom && paused) "  ·  Frame $frame" else "") +
+            "    |    1 Classic    2 Studio    " + (if (coefficient != null) "3 $coefficient    " else "") +
+            "R Replay" + (if (custom) "" else "    Space Pause    ← → Step    Click Next"),
         state = rememberWindowState(width = 1152.dp, height = 680.dp),
         onPreviewKeyEvent = {
             when {
                 it.type != KeyEventType.KeyDown -> false
-                it.key == Key.One -> { studio = false; true }
-                it.key == Key.Two -> { studio = true; seek(0); true }
+                it.key == Key.One -> { custom = false; studio = false; true }
+                it.key == Key.Two -> { custom = false; studio = true; seek(0); true }
+                it.key == Key.Three && coefficient != null -> { custom = true; replay++; true }
                 it.key == Key.R -> { seek(0); true }
-                !studio -> false
+                custom || !studio -> false
                 it.key == Key.Spacebar -> { paused = !paused; true }
                 it.key == Key.DirectionLeft -> { seek(frame-1,true); true }
                 it.key == Key.DirectionRight -> { seek(frame+1,true); true }
@@ -55,7 +67,9 @@ fun main() = application {
                     seek(StudioMode.entries[next].start)
                 } else index = (index+1) % samples.size
             }
-        if (studio) {
+        if (custom && coefficient != null) key(replay) {
+            StudioHud(coefficient, Modifier.fillMaxSize().background(Color.Black))
+        } else if (studio) {
             LaunchedEffect(paused, replay) {
                 if (paused) return@LaunchedEffect
                 val start = frame

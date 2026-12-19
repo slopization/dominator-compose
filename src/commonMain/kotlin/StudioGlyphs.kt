@@ -10,7 +10,27 @@ private val letters = mapOf(
     '1' to ".9,2.4 3.2,.9 3.2,10",
     '2' to ".9,2.8 .9,.9 5.3,.9 5.3,4.4 .9,7.8 .9,9.1 5.6,9.1",
     '3' to ".9,2.2 .9,.9 5.3,.9 5.3,4.9 2.3,4.9;5.3,4.9 5.3,9.1 .9,9.1 .9,7.8",
+    '4' to ".9,0 .9,6.2 5.6,6.2;4.3,3.4 4.3,10",
+    '5' to "5.3,.9 .9,.9 .9,4.6 5.3,4.6 5.3,9.1 .9,9.1 .9,7.8",
+    '6' to "5.3,2.4 5.3,.9 .9,.9 .9,9.1 5.3,9.1 5.3,4.6 .9,4.6",
+    '7' to ".5,.9 5.3,.9 5.3,2.4 2.6,10",
+    '8' to ".9,5 .9,.9 5.3,.9 5.3,9.1 .9,9.1 .9,5 5.3,5",
+    '9' to ".9,7.6 .9,9.1 5.3,9.1 5.3,.9 .9,.9 .9,5.4 5.3,5.4",
     '-' to ".5,5.6 4.3,5.6",
+    '.' to "2.6,9.1 3.6,9.1",
+    ' ' to "",
+    'B' to ".9,5 .9,.9 4.8,.9 4.8,5 .9,5 .9,9.1 5.3,9.1 5.3,5 4.8,5",
+    'D' to ".9,5 .9,.9 4.1,.9 5.3,2.3 5.3,7.7 4.1,9.1 .9,9.1 .9,5",
+    'G' to "5.3,2.7 5.3,.9 .9,.9 .9,9.1 5.3,9.1 5.3,5.2 3.3,5.2",
+    'J' to "5.3,0 5.3,9.1 .9,9.1 .9,7",
+    'K' to ".9,0 .9,10;5.4,0 1.5,5 5.5,10",
+    'M' to ".9,10 .9,.6 3.1,5.4 5.3,.6 5.3,10",
+    'Q' to ".9,5 .9,.9 5.3,.9 5.3,9.1 .9,9.1 .9,5;3.4,7.4 5.6,10.6",
+    'U' to ".9,0 .9,9.1 5.3,9.1 5.3,0",
+    'V' to ".5,0 3.1,9.6 5.7,0",
+    'W' to ".7,0 1.7,9.4 3.1,3.6 4.5,9.4 5.5,0",
+    'X' to ".6,0 5.6,10;5.6,0 .6,10",
+    'Z' to ".7,.9 5.3,.9 .9,9.1 5.5,9.1",
     'A' to ".5,10 2.5,.6 3.7,.6 5.7,10;1.4,7.2 4.8,7.2",
     'C' to "5.3,3 5.3,.9 .9,.9 .9,9.1 5.3,9.1 5.3,7",
     'E' to "5.4,.9 .9,.9 .9,9.1 5.4,9.1;.9,5 4.8,5",
@@ -31,6 +51,8 @@ private val stencils = letters + mapOf(
     'O' to "2.75,.9 .9,.9 .9,9.1 2.75,9.1;3.45,.9 5.3,.9 5.3,9.1 3.45,9.1",
     'Q' to "2.75,.9 .9,.9 .9,9.1 2.75,9.1;3.45,.9 5.3,.9 5.3,9.1 3.45,9.1;3.4,9.1 5.6,11",
     'C' to "2.5,.9 .9,.9 .9,9.1 2.5,9.1;3.7,.9 5.3,.9 5.3,3;3.7,9.1 5.3,9.1 5.3,7",
+    'B' to ".9,0 .9,10;2.4,.9 4.8,.9 4.8,5 2.4,5;4.8,5 5.3,5 5.3,9.1 2.4,9.1",
+    'D' to ".9,0 .9,10;2.4,.9 3.7,.9 5.3,2.9 5.3,7.1 3.7,9.1 2.4,9.1",
     'E' to ".9,0 .9,10;2.4,.9 5.4,.9;2.4,5 4.9,5;2.4,9.1 5.4,9.1",
     'F' to ".9,0 .9,10;2.4,.9 5.4,.9;2.4,5.2 4.9,5.2",
     'P' to ".9,0 .9,10;2.4,.9 5.3,.9 5.3,5.8 2.4,5.8",
@@ -43,7 +65,7 @@ private val wide = mapOf(
 )
 
 internal fun outline(data: String): Path = Path().apply {
-    for (stroke in data.split(';')) stroke.trim().split(' ').forEachIndexed { i, point ->
+    if (data.isNotEmpty()) for (stroke in data.split(';')) stroke.trim().split(' ').forEachIndexed { i, point ->
         val (x, y) = point.split(',').map(String::toFloat)
         if (i == 0) moveTo(x, y) else lineTo(x, y)
     }
@@ -51,6 +73,10 @@ internal fun outline(data: String): Path = Path().apply {
 
 internal class Lettering(source: Map<Char, String>, private val cell: Float, private val narrow: Float) {
     private val paths = source.mapValues { outline(it.value) }
+
+    /** Whether every character of [s] has a glyph; the rest would leave gaps. */
+    fun covers(s: String) = s.all(paths::containsKey)
+
     private fun advance(c: Char) = if (c == 'I') narrow else if (c == '1' || c == '-') cell-1.4f else cell
 
     /** Draws [s] with caps [cap] tall, centered on [y]. A null [width] keeps the natural proportions. */
