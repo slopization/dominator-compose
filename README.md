@@ -7,7 +7,7 @@ An animated heads-up display modeled on the Dominator gun from the anime *Psycho
 There are two HUDs:
 
 - `StudioHud`, the main one, has seven modes and shows any values you give it.
-- `DominatorHud`, the earlier "classic" one, takes the coefficient in tenths: `3351` for 335.1.
+- `DominatorHud`, the "classic" one, shows the old design in two styles. It takes the coefficient in tenths: `3351` for 335.1.
 
 ## Run it
 
@@ -105,6 +105,37 @@ Each mode comes with default values in `StudioMode.values`. Copy them and change
 | `officer` | The identity card's holder, as a `StudioOfficer` |
 | `formerOfficer` | The holder during startup, if different |
 
+### Classic HUD
+
+`DominatorHud` takes a `DominatorValues` and a `DominatorStyle`. The mode comes from the coefficient, except for the Decomposer, which `threat` turns on.
+
+| Style | Look |
+|---|---|
+| `Flat` (default) | Clean and even, after a fan recreation of the old design |
+| `Projected` | Worn and dim, as in a shot of the anime |
+
+```kotlin
+DominatorHud(
+    3351,
+    values = DominatorValues(
+        verdict = "Stand down",
+        officer = DominatorOfficer(name = "AKANE TSUNEMORI", role = "INSPECTOR")
+    )
+)
+```
+
+| Field | Meaning |
+|---|---|
+| `threshold` | The limit shown before and beside the reading, or `null` for the mode's own; empty for none |
+| `verdict` | The text under the reading, or `null` for the mode's own; `Flat` shows up to two lines |
+| `area`, `areaCode` | The area level, from 0 to 99, and the code under it |
+| `officer` | The identity card's holder, as a `DominatorOfficer`; `Projected` shows only the name, role, and department |
+| `threat` | A threat status such as `"A+"`, which shows the Decomposer instead of a coefficient (`Flat` only) |
+| `target` | Who the sight is on, as a `DominatorTarget`, to show their identity card beside the reading (`Flat` only) |
+| `triggers` | The quick trigger list, with at least one entry |
+| `color` | The color of the safety panel, highlights, and officer's role, or `null` for the style's own |
+| `accent` | The color of the sight and the bars beside the reading, or `null` for the mode's own |
+
 ## Development
 
 ```sh
@@ -123,13 +154,16 @@ The shared code is in `src/commonMain/kotlin`:
 |---|---|
 | `StudioHud.kt` | The Studio HUD's drawing |
 | `StudioTimeline.kt` | Modes, timing, and easing |
-| `StudioValues.kt` | The values you can set |
+| `StudioValues.kt` | The values you can set in the Studio HUD |
 | `StudioGlyphs.kt` | Stencil lettering |
-| `DominatorHud.kt` | The classic HUD |
+| `DominatorHud.kt` | The classic HUD and its `Projected` style |
+| `FlatHud.kt` | The classic HUD's `Flat` style |
+| `DominatorValues.kt` | The values you can set in the classic HUD |
 
 The desktop app and playground are in `src/desktopMain/kotlin`.
 
 ## Credits
 
 - The Studio HUD is based on [UI Studio's Dominator video](https://www.youtube.com/watch?v=BL_Xc48OuiQ). It follows the video's animation closely, but all modes share one opening schedule.
+- The classic HUD's `Flat` style is redrawn from [hoge's recreation of the old design](https://www.youtube.com/watch?v=1Okj50Cgmys).
 - The fonts are Roboto Condensed and Saira Stencil One, both under the SIL Open Font License 1.1. The license texts are in [`licenses`](licenses).

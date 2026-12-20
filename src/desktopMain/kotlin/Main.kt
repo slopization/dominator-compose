@@ -31,7 +31,9 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
     // Every chapter loads for its own time, drawn anew with each play.
     fun draw() = StudioMode.entries.associateWith { randomWait() }
     var waits by remember { mutableStateOf(draw()) }
-    val samples = remember { listOf(3351, 1936, 724) }
+    val samples = remember { listOf(
+        3351 to DominatorValues(), 1936 to DominatorValues(target = DominatorTarget()), 724 to DominatorValues(), 0 to DominatorValues(threat = "A+")
+    ) }
     var index by remember { mutableIntStateOf(0) }
     val mode by remember { derivedStateOf { modeAt(frame) } }
     val name by remember { derivedStateOf {
@@ -99,7 +101,8 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
             }
             StudioFrame(mode, surface, wait = waits::getValue) { frame }
         } else key(replay) {
-            DominatorHud(samples[index], surface)
+            val (sample, values) = samples[index]
+            DominatorHud(sample, surface, values = values)
         }
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
@@ -31,55 +32,73 @@ private val teal = Color(0xff28d5de)
 private val pink = Color(0xffff506b)
 private val smoke = Color.Black.copy(.38f)
 
-private enum class Mode(val label: String, val comparison: String) {
-    Locked("SAFETY", "< 100"),
-    Paralyzer("PARALYZER", "≥ 100"),
-    Eliminator("ELIMINATOR", "≥ 300")
+internal enum class Mode(val label: String, val threshold: String, val verdict: String) {
+    Locked("SAFETY", "< 100", "Exempt"),
+    Paralyzer("PARALYZER", "≥ 100", "Execution"),
+    Eliminator("ELIMINATOR", "≥ 300", "Execution"),
+
+    /** Only in [DominatorStyle.Flat]. */
+    Decomposer("DECOMPOSER", "", "Eliminate Target")
 }
 
 // YouTube rhmh3tyEEfs, 36.507–40.274 s. The sample at 40.240 is the last HUD frame.
 internal const val HUD_FRAMES = 113
 internal const val HUD_FPS = 30
-private const val STEP_FRAMES = 66
-private val quickTriggerLabels = listOf("QT-01", "QT-02", "QT-03", "SEARCH", "ANALYSE")
-internal val IDLE_FRAMES = STEP_FRAMES * quickTriggerLabels.size
+internal const val STEP_FRAMES = 66
+// One turn of the default quick trigger list.
+internal const val IDLE_FRAMES = STEP_FRAMES * 5
 
-/** Plays the observed 335.1 sequence, adapting the text for other sample readings. */
+/**
+ * Plays a scan that ends in a reading of [coefficientTenths], drawn in the given [style].
+ * With [DominatorValues.threat], [DominatorStyle.Flat] shows that instead of a coefficient.
+ * Changing [values] updates the HUD in place, while changing the coefficient or the threat plays the sequence again.
+ */
 @Composable
-fun DominatorHud(coefficientTenths: Int, modifier: Modifier = Modifier, animate: Boolean = true) {
-    val clock = remember(coefficientTenths, animate) { Animatable(if (animate) 0f else IDLE_FRAMES.toFloat()) }
-    LaunchedEffect(clock) {
+fun DominatorHud(coefficientTenths: Int, modifier: Modifier = Modifier, animate: Boolean = true,
+                 values: DominatorValues = DominatorValues(), style: DominatorStyle = DominatorStyle.Flat) {
+    val threat = values.threat.takeIf { style == DominatorStyle.Flat }
+    val clock = remember(coefficientTenths, threat, animate) { Animatable(if (animate) 0f else IDLE_FRAMES.toFloat()) }
+    val idle = STEP_FRAMES * values.triggers.size
+    val opening = if (style == DominatorStyle.Flat) FLAT_FRAMES else HUD_FRAMES
+    LaunchedEffect(clock, idle, opening) {
         if (!animate) return@LaunchedEffect
-        clock.animateTo(
-            HUD_FRAMES.toFloat(), tween((HUD_FRAMES * 1000f / HUD_FPS).roundToInt(), easing = LinearEasing)
-        )
+        // A list of another length needs a new loop, but the opening must not play again.
+        if (clock.value < opening) clock.animateTo(
+            opening.toFloat(), tween(((opening - clock.value) * 1000f / HUD_FPS).roundToInt(), easing = LinearEasing)
+        ) else clock.snapTo(opening.toFloat())
         // Loop the side displays without restarting the verdict or safety release.
         clock.animateTo(
-            (HUD_FRAMES + IDLE_FRAMES).toFloat(),
-            infiniteRepeatable(tween(IDLE_FRAMES * 1000 / HUD_FPS, easing = LinearEasing))
+            (opening + idle).toFloat(),
+            infiniteRepeatable(tween(idle * 1000 / HUD_FPS, easing = LinearEasing))
         )
     }
-    HudFrame(coefficientTenths, modifier) { clock.value.toInt() }
+    HudFrame(coefficientTenths, modifier, values, style) { clock.value }
 }
 
-// Read the clock in the draw phase so animation doesn't recompose text and fonts.
+// The time is in frames of HUD_FPS. Read the clock in the draw phase so animation doesn't recompose text and fonts.
 @Composable
-internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, frameIndex: () -> Int) {
+internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, values: DominatorValues = DominatorValues(),
+                      style: DominatorStyle = DominatorStyle.Flat, time: () -> Float) {
     require(coefficientTenths in 0..9999)
-    val value = "${coefficientTenths / 10}.${coefficientTenths % 10}"
+    val threat = values.threat.takeIf { style == DominatorStyle.Flat }
+    val value = threat ?: "${coefficientTenths / 10}.${coefficientTenths % 10}"
     val mode = when {
+        threat != null -> Mode.Decomposer
         coefficientTenths < 1000 -> Mode.Locked
         coefficientTenths < 3000 -> Mode.Paralyzer
         else -> Mode.Eliminator
     }
     val italic = FontFamily(Font(Res.font.robotocondensed))
     val stencil = FontFamily(Font(Res.font.sairastencilone))
-    val measurer = rememberTextMeasurer(48)
+    val condensed = FontFamily(listOf(300, 400, 500, 600, 700).map {
+        Font(Res.font.robotocondensed, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
+    })
+    val measurer = rememberTextMeasurer(96)
     Canvas(modifier.fillMaxSize().clipToBounds().graphicsLayer {
         // The incoming shot dissolves over another camera angle.
-        alpha = ((frameIndex() + 1) / 34f).coerceIn(0f, 1f)
+        alpha = ((time().toInt() + 1) / 34f).coerceIn(0f, 1f)
     }.semantics {
-        contentDescription = "Crime coefficient $value, ${mode.label}"
+        contentDescription = "${if (threat != null) "Threat status" else "Crime coefficient"} $value, ${mode.label}"
     }) {
         if (size.minDimension <= 0f) return@Canvas
         // The side displays follow the window's corners. They may come this close to the center before the picture shrinks.
@@ -89,8 +108,12 @@ internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, frameIndex: ()
             scale(size.width / (2 * half), pivot = Offset.Zero) {
                 translate(-960f, -540f) {
                     clipRect(-shift.x, -shift.y, 1920 + shift.x, 1080 + shift.y) {
-                        val frame = frameIndex()
-                        val hud = Hud(this, measurer, italic, stencil, frame)
+                        val frame = time().toInt()
+                        if (style == DominatorStyle.Flat) {
+                            FlatHud(this, measurer, condensed, time(), mode, values).draw(value, shift)
+                            return@clipRect
+                        }
+                        val hud = Hud(this, measurer, italic, stencil, frame, values)
                         hud.rails(shift)
                         translate(-shift.x, -shift.y) { hud.power() }
                         translate(-shift.x, 0f) { hud.sibyl() }
@@ -115,8 +138,11 @@ private class Hud(
     private val measurer: TextMeasurer,
     private val italic: FontFamily,
     private val stencil: FontFamily,
-    private val frame: Int
+    private val frame: Int,
+    private val values: DominatorValues
 ) : DrawScope by scope {
+    private val tint = values.color ?: teal
+
     // Clip the complete glyph run so earlier letters stay fixed as new ones appear.
     private fun reveal(text: String, x: Int, y: Int, width: Int, height: Int, fraction: Float,
                        color: Color = white, face: FontFamily = italic, cursor: Boolean = false) {
@@ -131,6 +157,7 @@ private class Hud(
     // Widths follow the projected lettering in the source rather than font advances.
     private fun label(s: String, x: Int, y: Int, w: Int, h: Int,
                       color: Color = white, face: FontFamily = italic) {
+        if (s.isBlank()) return
         val layout = measurer.measure(s, TextStyle(
             fontFamily = face, fontSize = h.sp, fontWeight = FontWeight.Bold,
             shadow = Shadow(Color.Black.copy(.7f), Offset(2f, 2f), 3f)
@@ -140,6 +167,26 @@ private class Hud(
                 drawText(layout, color, Offset(0f, -layout.size.height / 2f))
             }
         }
+    }
+
+    private fun measure(s: String, h: Int, face: FontFamily) =
+        measurer.measure(s, TextStyle(fontFamily = face, fontSize = h.sp, fontWeight = FontWeight.Bold), density = Density(1f)).size.width
+
+    /** The size of [s] in the proportions of [sample], which is [w] wide and [h] high, kept within [limit]. */
+    private fun fit(s: String, sample: String, w: Int, h: Int, limit: Int, face: FontFamily = italic): Pair<Int, Int> {
+        if (s == sample || s.isBlank()) return w to h
+        val natural = w.toFloat() * measure(s, h, face) / measure(sample, h, face)
+        val width = natural.coerceIn(1f, limit.toFloat())
+        // Letters narrow by up to a quarter, then shrink.
+        val height = h * (width / natural / .75f).coerceAtMost(1f)
+        return width.roundToInt().coerceAtLeast(1) to height.roundToInt().coerceAtLeast(1)
+    }
+
+    /** A [label] in the proportions of [sample]. */
+    private fun fitted(s: String, sample: String, x: Int, y: Int, w: Int, h: Int, limit: Int,
+                       color: Color = white, face: FontFamily = italic) {
+        val (width, height) = fit(s, sample, w, h, limit, face)
+        label(s, x, y, width, height, color, face)
     }
 
     private fun polygon(color: Color, vararg points: Int, stroke: Float = 0f) {
@@ -211,13 +258,14 @@ private class Hud(
     }
 
     fun identity() {
+        val officer = values.officer
         rotate(3f,Offset(1560f,830f)) {
             this@Hud.polygon(white.copy(.22f),1555,1020,1563,900,1578,885,1578,860,1602,835,1760,835,
                 1782,857,1903,857,1903,1046,1704,1046,1688,1062,1593,1062,stroke=2f)
             for (y in listOf(858f,984f,1004f)) drawLine(faint,Offset(1584f,y),Offset(1885f,y),2f)
-            this@Hud.label("CRIMINAL INVESTIGATION DEPARTMENT",1588,875,279,18,white.copy(.37f))
-            this@Hud.label("SHINYA KOGAMI",1590,917,102,17,white.copy(.36f))
-            this@Hud.label("ENFORCER",1734,946,145,38,teal.copy(.35f),this@Hud.stencil)
+            this@Hud.fitted(officer.department,"CRIMINAL INVESTIGATION DEPARTMENT",1588,875,279,18,295,white.copy(.37f))
+            this@Hud.fitted(officer.name,"SHINYA KOGAMI",1590,917,102,17,290,white.copy(.36f))
+            this@Hud.fitted(officer.role,"ENFORCER",1734,946,145,38,149,this@Hud.tint.copy(.35f),this@Hud.stencil)
         }
     }
 
@@ -240,14 +288,14 @@ private class Hud(
         }
         // Signed distance from the large center row. The bottom row wraps behind the chevron.
         for (row in -3..2) {
-            val text = quickTriggerLabels[(selected + row + 5) % quickTriggerLabels.size]
+            val text = values.triggers[(selected + row).mod(values.triggers.size)]
             val position = row + 1 - travel
             val distance = kotlin.math.abs(position)
             if (distance >= 3f) continue
             val focus = (1 - distance).coerceAtLeast(0f)
             val outer = (distance - 1).coerceIn(0f, 1f)
             val height = (32 + 50 * focus).roundToInt()
-            val width = ((if (text.startsWith("QT")) 76 else text.length * 16) * (1 + 1.28f * focus)).roundToInt()
+            val width = ((if (text.startsWith("QT")) 76 else (text.length * 16).coerceAtMost(160)) * (1 + 1.28f * focus)).roundToInt()
             val right = 1750 + 78 * outer
             val y = 546 - 30 * position.coerceIn(-1f, 1f) - 28 * position
             val opacity = (.58f + (focusAlpha - .58f) * focus) * (3 - distance).coerceIn(0f, 1f)
@@ -263,15 +311,15 @@ private class Hud(
         for ((x,y) in dots) drawCircle(Color(0x77cf8059),if(y==786) 9f else 6f,Offset(x.toFloat(),y.toFloat()))
         val fill = ((frame + 11) % STEP_FRAMES) / STEP_FRAMES.toFloat()
         clipRect(151f, 985f, 151f + 220f * fill, 1018f) {
-            drawRect(teal.copy(.28f), Offset(151f,985f), Size(220f,28f))
+            drawRect(this@Hud.tint.copy(.28f), Offset(151f,985f), Size(220f,28f))
         }
         polygon(white.copy(.48f),174,982,150,982,150,1015,174,1015,174,1011,154,1011,154,986,174,986)
         val ink = white.copy(.74f)
         label("AREA",46,818,78,36,ink)
         label("level",47,861,68,36,ink)
-        label("02",40,918,88,86,ink)
+        label(values.area.toString().padStart(2, '0'),40,918,88,86,ink)
         label("mode:",50,975,51,21,ink)
-        label("00145A",50,998,65,21,ink)
+        fitted(values.areaCode,"00145A",50,998,65,21,95,ink)
     }
 
     fun safety(mode: Mode) {
@@ -279,7 +327,7 @@ private class Hud(
         drawCircle(white.copy(.74f),157f,Offset(1761f,134f),style=Stroke(3f))
         drawCircle(white.copy(.16f),166f,Offset(1753f,132f),style=Stroke(2f))
         polygon(white.copy(.5f),1600,112,1722,97,1733,108,1728,192,1717,203,1606,203,1599,192,stroke=3f)
-        val c = teal.copy(when (frame) {
+        val c = tint.copy(when (frame) {
             in 47..49 -> .18f
             in 50..55 -> .86f
             else -> .55f
@@ -293,8 +341,8 @@ private class Hud(
         drawCircle(c,12f,Offset(1666f,151f),style=Stroke(2f))
         label("SAFETY",1742,109,54,18)
         if (frame < 46 || mode == Mode.Locked) {
-            label("LOCK",1740,134,66,33,teal,stencil)
-            label("NONLETHAL PARALYZER",1606,217,239,23,teal,stencil)
+            label("LOCK",1740,134,66,33,tint,stencil)
+            label("NONLETHAL PARALYZER",1606,217,239,23,tint,stencil)
             return
         }
         // A one-frame preview precedes the cursor wipe. YouTube repeats two frames.
@@ -309,9 +357,9 @@ private class Hud(
             55 -> 6
             else -> 8
         }
-        reveal("RELEASE",1740,134,118,33,step / 7f,teal,stencil,true)
+        reveal("RELEASE",1740,134,118,33,step / 7f,tint,stencil,true)
         if (frame != 46) reveal(mode.label,1606,217,96,23,
-            if (frame == 56) .85f else step / 8f,teal,stencil,true)
+            if (frame == 56) .85f else step / 8f,tint,stencil,true)
         if (frame in 56..57) {
             val left = if (frame == 56) 1804f else 1740f
             drawRect(white.copy(.68f),Offset(left,118f),Size(1860f-left,31f))
@@ -324,7 +372,9 @@ private class Hud(
 
     fun reading(value: String, mode: Mode) {
         val locked = mode == Mode.Locked
-        val accent = if (locked) teal else pink
+        val accent = values.accent ?: if (locked) tint else pink
+        val threshold = values.threshold ?: mode.threshold
+        val verdict = values.verdict ?: mode.verdict
         val target = Offset(956f,545f)
         val strength = when (frame) {
             in 0..25 -> 0f
@@ -353,9 +403,10 @@ private class Hud(
         label("CRIME COEFFICIENT:",1123,409,126,16)
         label("TARGET:",1123,473,50,14)
         if (frame < 22) {
-            reveal(mode.comparison,1124,440,110,44,(frame - 13)/4f)
-            if (frame in 18..19) drawRect(teal.copy(.62f),Offset(1120f,420f),Size(113f,41f))
-
+            val (width, height) = fit(threshold,mode.threshold,110,44,170)
+            reveal(threshold,1124,440,width,height,(frame - 13)/4f)
+            if (frame in 18..19 && threshold.isNotBlank())
+                drawRect(tint.copy(.62f),Offset(1120f,420f),Size(width+3f,41f))
             return
         }
         if (frame < 25) return
@@ -368,13 +419,16 @@ private class Hud(
             else -> 1f
         }
         reveal(value,1124,440,119,46,digits)
-        reveal(mode.comparison,1246,446,61,27,(frame-29)/2f)
-        reveal(if (locked) "Exempt" else "Execution",1120,494,98,26,(frame-34)/5f)
-        val flash = teal.copy(.56f)
+        val (thresholdWidth, thresholdHeight) = fit(threshold,mode.threshold,61,27,120)
+        val (verdictWidth, verdictHeight) = fit(verdict,mode.verdict,98,26,240)
+        reveal(threshold,1246,446,thresholdWidth,thresholdHeight,(frame-29)/2f)
+        reveal(verdict,1120,494,verdictWidth,verdictHeight,(frame-34)/5f)
+        val flash = tint.copy(.56f)
         when (frame) {
             32 -> drawRect(flash,Offset(1118f,419f),Size(126f,44f))
-            33, 34 -> drawRect(flash,Offset(1244f,432f),Size(66f,27f))
-            in 40..44 -> drawRect(flash.copy(.58f - (frame-40)*.1f),Offset(1119f,482f),Size(127f,26f))
+            33, 34 -> if (threshold.isNotBlank()) drawRect(flash,Offset(1244f,432f),Size(thresholdWidth+5f,27f))
+            in 40..44 -> if (verdict.isNotBlank())
+                drawRect(flash.copy(.58f - (frame-40)*.1f),Offset(1119f,482f),Size(verdictWidth+29f,26f))
         }
     }
 }
