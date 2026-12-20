@@ -2,17 +2,16 @@ package dev.dominator.hud
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import kotlin.math.roundToInt
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
@@ -41,53 +40,36 @@ internal enum class Mode(val label: String, val threshold: String, val verdict: 
     Decomposer("DECOMPOSER", "", "Eliminate Target")
 }
 
-// YouTube rhmh3tyEEfs, 36.507–40.274 s. The sample at 40.240 is the last HUD frame.
-internal const val HUD_FRAMES = 113
+// The earlier style follows YouTube rhmh3tyEEfs, 36.507–40.274 s.
 internal const val HUD_FPS = 30
 internal const val STEP_FRAMES = 66
 // One turn of the default quick trigger list.
 internal const val IDLE_FRAMES = STEP_FRAMES * 5
 
 /**
- * Plays a scan that ends in a reading of [coefficientTenths], drawn in the given [style].
- * With [DominatorValues.threat], [DominatorStyle.Flat] shows that instead of a coefficient.
- * Changing [values] updates the HUD in place, while changing the coefficient or the threat plays the sequence again.
+ * Reads [coefficientTenths], drawn in the given [style]. With [DominatorValues.threat], [DominatorStyle.Flat] shows that instead.
+ *
+ * The HUD keeps running for as long as it is shown. A new reading starts another scan, which dissolves from the current picture.
+ * Changing [values] alone updates the display in place. Without [animate], the HUD shows a finished scan and stands still.
  */
 @Composable
 fun DominatorHud(coefficientTenths: Int, modifier: Modifier = Modifier, animate: Boolean = true,
                  values: DominatorValues = DominatorValues(), style: DominatorStyle = DominatorStyle.Flat) {
-    val threat = values.threat.takeIf { style == DominatorStyle.Flat }
-    val clock = remember(coefficientTenths, threat, animate) { Animatable(if (animate) 0f else IDLE_FRAMES.toFloat()) }
-    val idle = STEP_FRAMES * values.triggers.size
-    val opening = if (style == DominatorStyle.Flat) FLAT_FRAMES else HUD_FRAMES
-    LaunchedEffect(clock, idle, opening) {
-        if (!animate) return@LaunchedEffect
-        // A list of another length needs a new loop, but the opening must not play again.
-        if (clock.value < opening) clock.animateTo(
-            opening.toFloat(), tween(((opening - clock.value) * 1000f / HUD_FPS).roundToInt(), easing = LinearEasing)
-        ) else clock.snapTo(opening.toFloat())
-        // Loop the side displays without restarting the verdict or safety release.
-        clock.animateTo(
-            (opening + idle).toFloat(),
-            infiniteRepeatable(tween(idle * 1000 / HUD_FPS, easing = LinearEasing))
-        )
-    }
-    HudFrame(coefficientTenths, modifier, values, style) { clock.value }
+    val scan = remember(coefficientTenths, values, style) { hudScan(coefficientTenths, values, style) }
+    if (!animate) return HudFrame(modifier, { scan.settle() }, style) { IDLE_FRAMES * HUD_TICKS }
+    val play = remember { HudPlay(scan) }
+    LaunchedEffect(play) { play.run() }
+    LaunchedEffect(play, scan) { play.update(scan) }
+    HudFrame(modifier, { play.scan }, style) { play.now }
 }
 
-// The time is in frames of HUD_FPS. Read the clock in the draw phase so animation doesn't recompose text and fonts.
+/** Draws the HUD at its tick [now]. Read the clock in the draw phase so animation doesn't recompose text and fonts. */
 @Composable
-internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, values: DominatorValues = DominatorValues(),
-                      style: DominatorStyle = DominatorStyle.Flat, time: () -> Float) {
-    require(coefficientTenths in 0..9999)
-    val threat = values.threat.takeIf { style == DominatorStyle.Flat }
-    val value = threat ?: "${coefficientTenths / 10}.${coefficientTenths % 10}"
-    val mode = when {
-        threat != null -> Mode.Decomposer
-        coefficientTenths < 1000 -> Mode.Locked
-        coefficientTenths < 3000 -> Mode.Paralyzer
-        else -> Mode.Eliminator
-    }
+internal fun HudFrame(modifier: Modifier, scan: () -> HudScan, style: DominatorStyle, now: () -> Int) {
+    val description by remember(scan) { derivedStateOf {
+        val (reading, mode) = scan()
+        "${if (mode == Mode.Decomposer) "Threat status" else "Crime coefficient"} $reading, ${mode.label}"
+    } }
     val italic = FontFamily(Font(Res.font.robotocondensed))
     val stencil = FontFamily(Font(Res.font.sairastencilone))
     val condensed = FontFamily(listOf(300, 400, 500, 600, 700).map {
@@ -95,11 +77,9 @@ internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, values: Domina
     })
     val measurer = rememberTextMeasurer(96)
     Canvas(modifier.fillMaxSize().clipToBounds().graphicsLayer {
-        // The incoming shot dissolves over another camera angle.
-        alpha = ((time().toInt() + 1) / 34f).coerceIn(0f, 1f)
-    }.semantics {
-        contentDescription = "${if (threat != null) "Threat status" else "Crime coefficient"} $value, ${mode.label}"
-    }) {
+        // The HUD fades in once, as it is switched on.
+        alpha = ((now() / HUD_TICKS + 1) / 34f).coerceIn(0f, 1f)
+    }.semantics { contentDescription = description }) {
         if (size.minDimension <= 0f) return@Canvas
         // The side displays follow the window's corners. They may come this close to the center before the picture shrinks.
         val half = maxOf(640f, 540 * size.width / size.height)
@@ -108,20 +88,11 @@ internal fun HudFrame(coefficientTenths: Int, modifier: Modifier, values: Domina
             scale(size.width / (2 * half), pivot = Offset.Zero) {
                 translate(-960f, -540f) {
                     clipRect(-shift.x, -shift.y, 1920 + shift.x, 1080 + shift.y) {
-                        val frame = time().toInt()
-                        if (style == DominatorStyle.Flat) {
-                            FlatHud(this, measurer, condensed, time(), mode, values).draw(value, shift)
-                            return@clipRect
+                        val view = Rect(-shift.x, -shift.y, 1920 + shift.x, 1080 + shift.y)
+                        dissolve(scan().shares(now()), view) { scan ->
+                            if (style == DominatorStyle.Flat) FlatHud(this, measurer, condensed, scan, now()).draw(shift)
+                            else Hud(this, measurer, italic, stencil, scan, now()).draw(shift)
                         }
-                        val hud = Hud(this, measurer, italic, stencil, frame, values)
-                        hud.rails(shift)
-                        translate(-shift.x, -shift.y) { hud.power() }
-                        translate(-shift.x, 0f) { hud.sibyl() }
-                        translate(shift.x, 0f) { hud.triggers() }
-                        translate(shift.x, shift.y) { hud.identity() }
-                        translate(-shift.x, shift.y) { hud.area() }
-                        translate(shift.x, -shift.y) { hud.safety(mode) }
-                        hud.reading(value, mode)
                     }
                 }
             }
@@ -138,9 +109,26 @@ private class Hud(
     private val measurer: TextMeasurer,
     private val italic: FontFamily,
     private val stencil: FontFamily,
-    private val frame: Int,
-    private val values: DominatorValues
+    private val scan: HudScan,
+    now: Int
 ) : DrawScope by scope {
+    private val values = scan.values
+    private val frame = scan.time(now, DominatorStyle.Projected).toInt()
+
+    // Whatever never stops follows this instead.
+    private val running = now / HUD_TICKS
+
+    fun draw(shift: Offset) {
+        rails(shift)
+        translate(-shift.x, -shift.y) { this@Hud.power() }
+        translate(-shift.x, 0f) { this@Hud.sibyl() }
+        translate(shift.x, 0f) { this@Hud.triggers() }
+        translate(shift.x, shift.y) { this@Hud.identity() }
+        translate(-shift.x, shift.y) { this@Hud.area() }
+        translate(shift.x, -shift.y) { this@Hud.safety(this@Hud.scan.mode) }
+        reading(scan.reading, scan.mode)
+    }
+
     private val tint = values.color ?: teal
 
     // Clip the complete glyph run so earlier letters stay fixed as new ones appear.
@@ -271,8 +259,8 @@ private class Hud(
 
     // The clip shows one change at 38.55–39.08 s. Repeat that motion for each row.
     private fun quickTrigger() {
-        val tick = (frame + 5) % STEP_FRAMES
-        val selected = (frame + 5) / STEP_FRAMES
+        val tick = (running + 5) % STEP_FRAMES
+        val selected = (running + 5) / STEP_FRAMES
         val travel = when (tick) {
             0 -> .16f
             1 -> .36f
@@ -309,8 +297,7 @@ private class Hud(
         val dots = listOf(122 to 786,188 to 786,186 to 739,260 to 738,273 to 770,
             341 to 820,382 to 851,344 to 918,379 to 918,268 to 966,181 to 1077)
         for ((x,y) in dots) drawCircle(Color(0x77cf8059),if(y==786) 9f else 6f,Offset(x.toFloat(),y.toFloat()))
-        val fill = ((frame + 11) % STEP_FRAMES) / STEP_FRAMES.toFloat()
-        clipRect(151f, 985f, 151f + 220f * fill, 1018f) {
+        clipRect(151f, 985f, 151f + 220f * meter(running.toFloat()), 1018f) {
             drawRect(this@Hud.tint.copy(.28f), Offset(151f,985f), Size(220f,28f))
         }
         polygon(white.copy(.48f),174,982,150,982,150,1015,174,1015,174,1011,154,1011,154,986,174,986)
@@ -389,7 +376,7 @@ private class Hud(
         drawCircle(smoke,102f,pivot)
         drawCircle(white.copy(.7f),102f,pivot,style=Stroke(3f))
         drawCircle(white.copy(.1f),99f,pivot,style=Stroke(9f))
-        val mask = Path().apply { addOval(androidx.compose.ui.geometry.Rect(pivot, 101f)) }
+        val mask = Path().apply { addOval(Rect(pivot, 101f)) }
         clipPath(mask) {
             for (i in 0..3) {
                 val p = Offset(1054f,417f) + Offset(29f,41f) * i.toFloat()

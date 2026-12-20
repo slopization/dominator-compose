@@ -88,17 +88,19 @@ internal class FlatHud(
     scope: DrawScope,
     private val measurer: TextMeasurer,
     private val condensed: FontFamily,
-    time: Float,
-    private val mode: Mode,
-    private val values: DominatorValues
+    private val scan: HudScan,
+    private val now: Int
 ) : DrawScope by scope {
+    private val mode = scan.mode
+    private val values = scan.values
     private val tint = values.color ?: cyan
-    private val frame = time.toInt()
 
     // The scan and the gauge follow the video frame by frame, at its 60 a second. The gauge opens at 0.
-    private val tick = floor((time - GAUGE_FRAME) * 2).toInt()
+    private val tick = tick(scan)
 
-    fun draw(reading: String, shift: Offset) {
+    private fun tick(scan: HudScan) = floor((scan.time(now, DominatorStyle.Flat) - GAUGE_FRAME) * 2).toInt()
+
+    fun draw(shift: Offset) {
         ring(shift)
         translate(-shift.x, -shift.y) { this@FlatHud.power() }
         translate(-shift.x, 0f) { this@FlatHud.sibyl() }
@@ -108,7 +110,7 @@ internal class FlatHud(
         translate(shift.x, -shift.y) { this@FlatHud.safety() }
         sight()
         analysis()
-        gauge(reading)
+        gauge(scan.reading)
         values.target?.let { target(it, shift) }
         if (mode == Mode.Decomposer) glow(shift)
     }
@@ -222,19 +224,31 @@ internal class FlatHud(
         for ((i, letter) in "SYSTEM".withIndex()) text("$letter", "S", 78f + i * 13f, 616.5f, 11f, 8f, color = color, weight = 400)
     }
 
+    /**
+     * The trigger list's position during [scan]. It stays where the last scan left it until the safety comes off, then moves to
+     * the mode's own entry: the first while locked, the third for a Decomposer, the second otherwise.
+     */
+    private fun row(scan: HudScan): Float {
+        val (row, start) = when (scan.mode) {
+            Mode.Locked -> 0f to 113
+            Mode.Paralyzer -> 1f to 137
+            Mode.Eliminator -> 1f to 64
+            Mode.Decomposer -> 2f to 38
+        }
+        if (scan.settled) return row
+        val from = scan.last?.let(::row) ?: 0f
+        fun step(start: Int) = ((tick(scan) - start) / 7f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+        // Two entries take two steps.
+        val moved = if (abs(row - from) > 1.01f) (step(start) + step(start + 16)) / 2 else step(start)
+        return from + (row - from) * moved
+    }
+
     private fun triggers() {
         val color = Color.White.copy(.8f)
         shape(color, 1808f,466f, 1920f,401f, 1920f,459f, 1874f,486f, 1874f,594f, 1920f,621f, 1920f,679f, 1808f,613f, 1808f,601f, 1833f,588f, 1833f,487f, 1808f,474f)
         shape(color, 1791f,496f, 1825f,496f, 1795f,514f, 1795f,564f, 1825f,582f, 1791f,582f, 1768f,569f, 1768f,512f)
         shape(color, 1728f,587f, 1774f,587f, 1802f,603f, 1757f,603f)
-        // The list moves on by one entry as the safety comes off, and by two for a Decomposer.
-        fun step(start: Int) = ((tick - start) / 7f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
-        val turn = when (mode) {
-            Mode.Locked -> 0f
-            Mode.Paralyzer -> step(137)
-            Mode.Eliminator -> step(64)
-            Mode.Decomposer -> step(38) + step(54)
-        }
+        val turn = row(scan)
         // From above to below: right edge, center and height of each row, with one more out of sight at either end.
         val rows = listOf(
             Offset(1838f, 398f) to 20f, Offset(1790f, 437f) to 27f, Offset(1742f, 485f) to 35f, Offset(1712f, 551f) to 63f,
@@ -437,13 +451,10 @@ internal class FlatHud(
         text(values.area.toString().padStart(2, '0'), "02", 27f, 940.5f, 70f, 100f, color = ink)
         text("mode:", "mode:", 31f, 987f, 14f, 45f, color = ink, weight = 400)
         text(values.areaCode, "00145A", 31f, 1010f, 14f, 55f, 95f, ink, 400)
-        box(tint.copy(.35f), 136f, 1022f, 136 + 352f * fill(), 1046f)
+        box(tint.copy(.35f), 136f, 1022f, 136 + 352f * meter(now / HUD_TICKS.toFloat()), 1046f)
         line(ink, 3f, 145f,1015f, 131f,1015f, 131f,1053f, 145f,1053f)
         line(ink, 3f, 479f,1015f, 493f,1015f, 493f,1053f, 479f,1053f)
     }
-
-    // Keeps the rhythm of the earlier style, whose loop this one shares.
-    private fun fill() = ((frame + 11) % STEP_FRAMES) / STEP_FRAMES.toFloat()
 
     private fun safety() {
         val edge = Color.White.copy(.65f)

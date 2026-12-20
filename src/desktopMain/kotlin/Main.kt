@@ -25,36 +25,38 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
     var playground by remember { mutableStateOf(startInPlayground) }
     var custom by remember { mutableStateOf(coefficient != null) }
     var studio by remember { mutableStateOf(true) }
-    var frame by remember { mutableIntStateOf(0) }
+    // The HUD keeps running across modes, replays and visits to the other screens. Only a restart begins a new one.
+    var play by remember { mutableStateOf(StudioPlay(true, StudioMode.Paralyzer)) }
     var paused by remember { mutableStateOf(false) }
-    var replay by remember { mutableIntStateOf(0) }
-    // Every chapter loads for its own time, drawn anew with each play.
-    fun draw() = StudioMode.entries.associateWith { randomWait() }
-    var waits by remember { mutableStateOf(draw()) }
     val samples = remember { listOf(
-        3351 to DominatorValues(), 1936 to DominatorValues(target = DominatorTarget()), 724 to DominatorValues(), 0 to DominatorValues(threat = "A+")
+        hudScan(3351), hudScan(1936, DominatorValues(target = DominatorTarget())), hudScan(724), hudScan(0, DominatorValues(threat = "A+"))
     ) }
     var index by remember { mutableIntStateOf(0) }
-    val mode by remember { derivedStateOf { modeAt(frame) } }
+    val classic = remember { HudPlay(samples[0]) }
     val name by remember { derivedStateOf {
         when {
-            custom -> "$coefficient"
             !studio -> "Classic"
-            frame < BOOT_FRAMES -> "Startup"
-            else -> mode.name
+            play.booting -> "Startup"
+            custom -> "$coefficient"
+            else -> play.scan.mode.name
         }
     } }
-    fun seek(to: Int, freeze: Boolean = false) {
-        frame = to.coerceIn(0, STUDIO_END-1)
-        paused = freeze
-        if (!freeze) waits = draw()
-        replay++
+    fun show(mode: StudioMode) { play.show(mode); paused = false }
+    fun showCoefficient() {
+        if (coefficient != null) play.show(studioModeFor(coefficient), studioValuesFor(coefficient))
+        paused = false
     }
+    fun showNext() = show(StudioMode.entries[(play.scan.mode.ordinal+1) % StudioMode.entries.size])
+    fun restart() {
+        play = StudioPlay(true, play.scan.mode, play.scan.values)
+        paused = false
+    }
+    LaunchedEffect(Unit) { if (custom) showCoefficient() }
     Window(
         onCloseRequest = ::exitApplication,
-        title = if (playground) "Dominator  ·  Playground    |    Esc Back" else "Dominator  ·  $name" + (if (studio && !custom && paused) "  ·  Frame $frame" else "") +
+        title = if (playground) "Dominator  ·  Playground    |    Esc Back" else "Dominator  ·  $name" + (if (studio && paused) "  ·  Paused" else "") +
             "    |    1 Classic    2 Studio    " + (if (coefficient != null) "3 $coefficient    " else "") +
-            "P Playground    R Replay" + (if (custom) "" else "    Space Pause    ← → Step    Click Next"),
+            "P Playground    R Replay" + (if (studio) "    S Startup    Space Pause    ← → Step" else "") + (if (custom) "" else "    Click Next"),
         state = rememberWindowState(width = 1240.dp, height = 720.dp),
         onPreviewKeyEvent = {
             when {
@@ -63,13 +65,14 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
                 playground -> if (it.key == Key.Escape) { playground = false; true } else false
                 it.key == Key.P -> { playground = true; true }
                 it.key == Key.One -> { custom = false; studio = false; true }
-                it.key == Key.Two -> { custom = false; studio = true; seek(0); true }
-                it.key == Key.Three && coefficient != null -> { custom = true; replay++; true }
-                it.key == Key.R -> { seek(0); true }
-                custom || !studio -> false
+                it.key == Key.Two -> { if (custom) show(StudioMode.Paralyzer); custom = false; studio = true; true }
+                it.key == Key.Three && coefficient != null -> { custom = true; studio = true; showCoefficient(); true }
+                it.key == Key.R -> { if (studio) { play.show(play.scan.mode, play.scan.values); paused = false } else classic.show(samples[index]); true }
+                !studio -> false
+                it.key == Key.S -> { restart(); true }
                 it.key == Key.Spacebar -> { paused = !paused; true }
-                it.key == Key.DirectionLeft -> { seek(frame-1,true); true }
-                it.key == Key.DirectionRight -> { seek(frame+1,true); true }
+                it.key == Key.DirectionLeft -> { paused = true; play.step(-1); true }
+                it.key == Key.DirectionRight -> { paused = true; play.step(1); true }
                 else -> false
             }
         }
@@ -79,30 +82,24 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
             return@Window
         }
         val surface = Modifier.fillMaxSize().background(Color.Black)
-            .clickable(onClickLabel = "Next mode") {
-                if (studio) {
-                    val next = if (frame < BOOT_FRAMES) 0 else (mode.ordinal + 1) % StudioMode.entries.size
-                    seek(StudioMode.entries[next].start)
-                } else index = (index+1) % samples.size
-            }
-        if (custom && coefficient != null) key(replay) {
-            StudioHud(coefficient, Modifier.fillMaxSize().background(Color.Black))
-        } else if (studio) {
-            LaunchedEffect(paused, replay) {
-                if (paused) return@LaunchedEffect
-                val start = frame
-                val epoch = withFrameNanos { it }
-                while (true) {
-                    val elapsed = withFrameNanos { it-epoch }
-                    val next = ((start + elapsed * STUDIO_FPS / 1_000_000_000L) % STUDIO_END).toInt()
-                    if (next < frame) waits = draw()
-                    frame = next
+            .clickable(onClickLabel = "Next mode", enabled = !custom || !studio) {
+                if (studio) showNext() else {
+                    index = (index+1) % samples.size
+                    classic.show(samples[index])
                 }
             }
-            StudioFrame(mode, surface, wait = waits::getValue) { frame }
-        } else key(replay) {
-            val (sample, values) = samples[index]
-            DominatorHud(sample, surface, values = values)
+        if (studio) {
+            LaunchedEffect(play, paused) {
+                if (!paused) play.run {
+                    // The compilation moves on once a mode has shown everything.
+                    val scan = play.scan
+                    if (!custom && play.elapsed > sequenceLength(scan.mode, scan.values)+scan.wait) showNext()
+                }
+            }
+            StudioFrame(surface, { play.scan }) { play.now }
+        } else {
+            LaunchedEffect(classic) { classic.run() }
+            HudFrame(surface, { classic.scan }, DominatorStyle.Flat) { classic.now }
         }
     }
 }

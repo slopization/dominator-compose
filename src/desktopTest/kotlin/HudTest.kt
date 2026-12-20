@@ -8,10 +8,12 @@ import dev.dominator.hud.DominatorTarget
 import dev.dominator.hud.DominatorValues
 import dev.dominator.hud.limitParts
 import dev.dominator.hud.HudFrame
-import dev.dominator.hud.HUD_FRAMES
+import dev.dominator.hud.HudPlay
+import dev.dominator.hud.HudScan
+import dev.dominator.hud.hudScan
+import dev.dominator.hud.shares
 import dev.dominator.hud.GAUGE_FRAME
 import dev.dominator.hud.ANALYSE
-import dev.dominator.hud.FLAT_FRAMES
 import dev.dominator.hud.LOCK
 import dev.dominator.hud.analysed
 import dev.dominator.hud.barLead
@@ -23,6 +25,11 @@ import androidx.compose.ui.graphics.Color
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.*
+
+/** A single scan of a HUD that has just been switched on, at [time] in frames. */
+@androidx.compose.runtime.Composable
+private fun HudFrame(coefficient: Int, modifier: Modifier, values: DominatorValues = DominatorValues(), style: DominatorStyle = DominatorStyle.Flat, time: () -> Float) =
+    HudFrame(modifier, { hudScan(coefficient, values, style) }, style) { (time() * 2).toInt() }
 
 class HudTest {
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -65,23 +72,16 @@ class HudTest {
         }
         try {
             val export = System.getenv("HUD_EXPORT") == "1"
-            val loopEnd = HUD_FRAMES + IDLE_FRAMES
-            val frames = if (export) (0..loopEnd).toList() else listOf(0, 15, 31, 32, 33, 34, 35, 39, 40, 45, 46, 47, 57, 60, 63, 112, HUD_FRAMES, HUD_FRAMES + 66, loopEnd)
+            val frames = if (export) (0..IDLE_FRAMES).toList() else listOf(0, 15, 31, 32, 33, 34, 35, 39, 40, 45, 46, 47, 57, 60, 63, 112, 179, IDLE_FRAMES)
             val folder = File("build/frames").apply { mkdirs() }
             var settledRing: IntArray? = null
-            var firstIdle: ByteArray? = null
             for (frame in frames) {
                 time.intValue = frame
                 androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
                 val bytes = scene.render(frame * 1_000_000_000L / 30).use { it.encodeToData()!!.bytes }
-                when (frame) {
-                    HUD_FRAMES -> firstIdle = bytes
-                    HUD_FRAMES + 66 -> assertFalse(bytes.contentEquals(firstIdle))
-                    loopEnd -> assertContentEquals(firstIdle, bytes, "idle sequence did not wrap cleanly")
-                }
                 if (export) File(folder, "$frame.png").writeBytes(bytes)
                 // The full coefficient panel stays still while the safety panel changes.
-                if (frame in listOf(45, 47, 57, 63, 75, 112, HUD_FRAMES + 66, loopEnd)) {
+                if (frame in listOf(45, 47, 57, 63, 75, 112, 179, IDLE_FRAMES)) {
                     val ring = ImageIO.read(bytes.inputStream()).getRGB(680, 228, 200, 146, null, 0, 200)
                     if (frame == 45) settledRing = ring
                     assertContentEquals(settledRing, ring, "coefficient panel moved at frame $frame")
@@ -156,15 +156,6 @@ class HudTest {
             }
         assertFailsWith<IllegalArgumentException> { DominatorValues(area = 100) }
         assertFailsWith<IllegalArgumentException> { DominatorValues(triggers = emptyList()) }
-    }
-
-    @Test
-    fun idleLoopFollowsTheTriggerList() {
-        val end = HUD_FRAMES + IDLE_FRAMES / 5 * 3
-        var first: ByteArray? = null
-        render(3351, DominatorValues(triggers = listOf("A", "B", "C")), listOf(HUD_FRAMES, end)) { frame, png ->
-            if (frame == HUD_FRAMES) first = png else assertContentEquals(first, png, "idle sequence did not wrap cleanly")
-        }
     }
 
     @Test
@@ -290,14 +281,6 @@ class HudTest {
     private fun assertEquals(expected: Int, actual: Int, tolerance: Int, message: String) =
         assertTrue(kotlin.math.abs(expected - actual) <= tolerance, "$message: $actual instead of $expected")
 
-    @Test
-    fun flatLoopWrapsCleanly() {
-        var first: ByteArray? = null
-        render(3351, DominatorValues(), listOf(FLAT_FRAMES, FLAT_FRAMES + IDLE_FRAMES), DominatorStyle.Flat) { frame, png ->
-            if (frame == FLAT_FRAMES) first = png else assertContentEquals(first, png)
-        }
-    }
-
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     private fun ticks(coefficient: Int, values: DominatorValues, ticks: Iterable<Int>, check: (Int, java.awt.image.BufferedImage) -> Unit) {
         val time = androidx.compose.runtime.mutableFloatStateOf(0f)
@@ -359,5 +342,71 @@ class HudTest {
         for (values in listOf(DominatorValues(), DominatorValues(threat = "A+", target = DominatorTarget()))) render(1274, values, listOf(IDLE_FRAMES)) { _, png ->
             if (plain == null) plain = png else assertContentEquals(plain, png)
         }
+    }
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    private fun pictures(style: DominatorStyle, at: List<Pair<HudScan, Int>>): List<IntArray> {
+        var now = at[0]
+        val tick = mutableIntStateOf(0)
+        val scene = ImageComposeScene(480, 270) {
+            HudFrame(Modifier.background(Color.Black), { tick.intValue; now.first }, style) { tick.intValue; now.second }
+        }
+        try {
+            return at.mapIndexed { i, it ->
+                now = it
+                tick.intValue = i + 1
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                scene.render(i * 1_000_000_000L / 60).use { ImageIO.read(it.encodeToData()!!.bytes.inputStream()).getRGB(0, 0, 480, 270, null, 0, 480) }
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun apart(a: IntArray, b: IntArray) =
+        a.indices.sumOf { i -> listOf(0, 8, 16).sumOf { kotlin.math.abs((a[i] shr it and 255) - (b[i] shr it and 255)) } }.toDouble() / a.size
+
+    /** Nothing jumps when a new scan begins, whether the last one has finished or not. */
+    @Test
+    fun scansCarryOn() {
+        val samples = listOf(hudScan(3351), hudScan(1936, DominatorValues(target = DominatorTarget())), hudScan(724), hudScan(0, DominatorValues(threat = "A+")))
+        for (style in DominatorStyle.entries) for ((i, before) in samples.withIndex()) for ((j, after) in samples.withIndex()) for (at in listOf(150, 230, 900)) {
+            // Scans cut short need only one successor each.
+            if (at < 900 && j != (i + 1) % samples.size) continue
+            val play = HudPlay(before)
+            play.advance(at)
+            val shown = mutableListOf(play.scan to play.now)
+            play.show(after)
+            // Right after these, the sight flies in to lock on.
+            repeat(38) { shown += play.scan to play.now; play.advance(2) }
+            val images = pictures(style, shown)
+            // The last scan may still be busy, so compare with how much it would have moved by itself.
+            val alone = pictures(style, shown.map { (_, now) -> before to now })
+            assertEquals(0.0, apart(images[0], images[1]), "$style ${before.mode} to ${after.mode} at $at jumps")
+            for (i in 2 until images.size) {
+                val change = apart(images[i - 1], images[i])
+                assertTrue(change < 4 + apart(alone[i - 1], alone[i]), "$style ${before.mode} to ${after.mode} at $at changes by $change after $i frames")
+            }
+        }
+    }
+
+    @Test
+    fun onlyNewReadingsScanAgain() {
+        val play = HudPlay(hudScan(3351))
+        play.advance(500)
+        play.update(hudScan(3351, DominatorValues(area = 40)))
+        assertNull(play.scan.last)
+        assertEquals(40, play.scan.values.area)
+        play.update(hudScan(724))
+        assertEquals(500, play.scan.start)
+        // Scans that never came into view leave nothing behind.
+        repeat(50) { play.show(hudScan(1936)); play.advance(1) }
+        assertEquals("335.1", play.scan.last!!.reading)
+        repeat(50) { play.show(hudScan(1936)); play.advance(20); assertEquals(1f, play.scan.shares(play.now).map { it.second }.sum(), .001f) }
+        play.advance(1000)
+        play.show(hudScan(724))
+        play.advance(1000)
+        play.show(hudScan(724))
+        assertTrue(play.scan.last!!.last!!.settled)
     }
 }

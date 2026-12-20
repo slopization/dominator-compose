@@ -26,7 +26,8 @@ The desktop app has these controls:
 | <kbd>1</kbd> / <kbd>2</kbd> | Show the classic or Studio HUD |
 | <kbd>3</kbd> | Show the coefficient from `--args`, if you gave one |
 | <kbd>P</kbd> / <kbd>Esc</kbd> | Open or leave the playground |
-| <kbd>R</kbd> | Replay |
+| <kbd>R</kbd> | Scan the same target again |
+| <kbd>S</kbd> | Restart the Studio HUD from its startup |
 | <kbd>Space</kbd> | Pause or resume the Studio HUD |
 | <kbd>←</kbd> / <kbd>→</kbd> | Step the Studio HUD by one frame |
 | Click | Go to the next mode, or the next sample reading in the classic HUD |
@@ -70,7 +71,9 @@ StudioHud(
 
 The HUD fills whatever space you give it. The sight stays in the center, and the side panels follow the corners in wide, square, and tall layouts.
 
-Pass `startup = false` to skip the 18-second startup. Changing `values` updates the HUD in place, while changing the mode plays the sequence again.
+Pass `startup = false` to skip the 18-second startup.
+
+The HUD keeps running for as long as it's on screen. Changing the mode scans a new target and dissolves from the current picture, while the sight, globe, area bar, and dials carry on from where they were. Changing only `values` updates the HUD in place.
 
 ## Modes
 
@@ -86,7 +89,7 @@ Pass `startup = false` to skip the 18-second startup. Changing `values` updates 
 | `Zero` | A reading of 0 in a white gauge | Below 40 |
 | `Warning` | A reading that can be scanned again; the HUD turns red | From 40 to below 100 |
 
-Every mode loads before its gauge opens. The loading time varies at random by up to 1.5 seconds each time the sequence plays.
+Every mode loads before its gauge opens. The loading time varies at random by up to 1.5 seconds with each scan.
 
 ## Values
 
@@ -107,7 +110,7 @@ Each mode comes with default values in `StudioMode.values`. Copy them and change
 
 ### Classic HUD
 
-`DominatorHud` takes a `DominatorValues` and a `DominatorStyle`. The mode comes from the coefficient, except for the Decomposer, which `threat` turns on.
+`DominatorHud` takes a `DominatorValues` and a `DominatorStyle`. The mode comes from the coefficient, except for the Decomposer, which `threat` turns on. Like `StudioHud`, it keeps running: a new reading starts another scan and dissolves from the current picture, while changing only `values` updates the HUD in place.
 
 | Style | Look |
 |---|---|
@@ -153,17 +156,20 @@ The shared code is in `src/commonMain/kotlin`:
 | File | Contents |
 |---|---|
 | `StudioHud.kt` | The Studio HUD's drawing |
+| `StudioPlay.kt` | The running Studio HUD and its scans |
 | `StudioTimeline.kt` | Modes, timing, and easing |
 | `StudioValues.kt` | The values you can set in the Studio HUD |
 | `StudioGlyphs.kt` | Stencil lettering |
 | `DominatorHud.kt` | The classic HUD and its `Projected` style |
 | `FlatHud.kt` | The classic HUD's `Flat` style |
+| `HudPlay.kt` | The running classic HUD and its scans |
+| `Scans.kt` | How both HUDs dissolve from one scan to the next |
 | `DominatorValues.kt` | The values you can set in the classic HUD |
 
 The desktop app and playground are in `src/desktopMain/kotlin`.
 
 ## Credits
 
-- The Studio HUD is based on [UI Studio's Dominator video](https://www.youtube.com/watch?v=BL_Xc48OuiQ). It follows the video's animation closely, but all modes share one opening schedule.
+- The Studio HUD is based on [UI Studio's Dominator video](https://www.youtube.com/watch?v=BL_Xc48OuiQ). Its animations are measured from the video, but it runs continuously instead of following the video's sequence.
 - The classic HUD's `Flat` style is redrawn from [hoge's recreation of the old design](https://www.youtube.com/watch?v=1Okj50Cgmys).
 - The fonts are Roboto Condensed and Saira Stencil One, both under the SIL Open Font License 1.1. The license texts are in [`licenses`](licenses).

@@ -7,21 +7,15 @@ import androidx.compose.ui.graphics.Color
 import dev.dominator.hud.*
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.test.*
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 class StudioTest {
     @Test
-    fun chapterCutsAndRescans() {
+    fun warningRescans() {
         assertEquals(540, BOOT_FRAMES)
-        assertEquals(BOOT_FRAMES, StudioMode.Paralyzer.start)
-        val cuts = listOf(540, 990, 1350, 1950, 2400, 2850, 3240, 4680)
-        StudioMode.entries.forEachIndexed { index, mode ->
-            assertEquals(mode, modeAt(cuts[index]))
-            assertEquals(mode, modeAt(cuts[index + 1] - 1))
-        }
-        assertEquals(cuts.last(), STUDIO_END)
         assertEquals(
             listOf("45.62", "27.10", "27.10", "7.0", "7.0", "0.0"),
             listOf(3859, 3874, 4183, 4198, 4507, 4522).map { warningReading(StudioMode.Warning.values, it) }
@@ -58,16 +52,20 @@ class StudioTest {
         val readings = listOf("", "7", "0.5", "187.4", "1024.50", "123456789.1234", "F", "OFFLINE", "A.B", "NOT A NUMBER AT ALL")
         for (mode in StudioMode.entries) for (reading in readings) {
             val values = StudioValues(reading, "1000", listOf("12", "", "LOST"), List(3) { reading }, "STAND DOWN", "Access Granted", 47, "FFFF", officer)
-            render(mode, listOf(192, 210, 280, mode.start+OPENING+35, mode.start+OPENING+53, mode.start+OPENING+65, mode.start+400), 440, values) { _, _ -> }
+            render(mode, listOf(192, 210, 280, BOOT_FRAMES+OPENING+35, BOOT_FRAMES+OPENING+53, BOOT_FRAMES+OPENING+65, BOOT_FRAMES+400), 440, values) { _, _ -> }
         }
         for (role in listOf("", "I", "감시관", "CHIEF OF THE BUREAU"))
             render(StudioMode.Paralyzer, 190..198, 440, StudioValues("1", officer = StudioOfficer(role = role))) { _, _ -> }
     }
 
-    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, booted: Boolean = mode == StudioMode.Paralyzer, wait: Int = 0, check: (Int, ByteArray) -> Unit) {
+    /** Draws the first scan after the startup. [frames] before [BOOT_FRAMES] are of the startup itself. */
+    private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, wait: Int = 0, check: (Int, ByteArray) -> Unit) =
+        render(Scan(mode, values, BOOT_FRAMES, wait), frames, width, check)
+
+    private fun render(scan: Scan, frames: Iterable<Int>, width: Int, check: (Int, ByteArray) -> Unit) {
         val frame = mutableIntStateOf(0)
         val scene = ImageComposeScene(width, width*9/16) {
-            StudioFrame(mode, Modifier.background(Color.Black), values, booted = booted, wait = { wait }) { frame.intValue }
+            StudioFrame(Modifier.background(Color.Black), { scan }) { frame.intValue }
         }
         try {
             for (i in frames) {
@@ -84,8 +82,8 @@ class StudioTest {
     fun studioModes() {
         val states = mutableSetOf<Int>()
         for (mode in StudioMode.entries) {
-            val settled = mode.start + OPENING + 270
-            render(mode,listOf(mode.start,mode.start+OPENING+8,mode.start+OPENING+60,settled),1280) { f, bytes ->
+            val settled = BOOT_FRAMES + OPENING + 270
+            render(mode,listOf(BOOT_FRAMES,BOOT_FRAMES+OPENING+8,BOOT_FRAMES+OPENING+60,settled),1280) { f, bytes ->
                 if (f == settled) {
                     assertTrue(states.add(bytes.contentHashCode()))
                     File("build/studio-$mode.png").writeBytes(bytes)
@@ -102,9 +100,9 @@ class StudioTest {
     fun startupDissolvesIntoAnyMode() {
         for (mode in StudioMode.entries) {
             val pictures = mutableSetOf<Int>()
-            render(mode,listOf(300,mode.start+4,mode.start+18,mode.start+36),880,booted=true) { f, bytes ->
+            render(mode,listOf(300,BOOT_FRAMES+4,BOOT_FRAMES+18,BOOT_FRAMES+36),880) { f, bytes ->
                 assertTrue(pictures.add(bytes.contentHashCode()),"$mode $f")
-                if (f == mode.start+18) File("build/studio-from-startup-$mode.png").writeBytes(bytes)
+                if (f == BOOT_FRAMES+18) File("build/studio-from-startup-$mode.png").writeBytes(bytes)
             }
         }
     }
@@ -116,14 +114,14 @@ class StudioTest {
             val at = listOf(49,70+wait/2,OPENING+wait-4,OPENING+wait+30)
             val loaded = mutableListOf<Int>()
             val opened = mutableListOf<Int>()
-            render(mode,at.map { mode.start+it },880,booted=true,wait=wait) { f, bytes ->
+            render(mode,at.map { BOOT_FRAMES+it },880,wait=wait) { f, bytes ->
                 val image = ImageIO.read(bytes.inputStream())
                 fun lit(x: Int, y: Int, w: Int, h: Int) = image.getRGB(x,y,w,h,null,0,w).count { (it shr 8 and 255) > 110 || (it shr 16 and 255) > 110 }
                 loaded += lit(395,200,90,95)
                 // The gauge's left half, clear of the dials beside it.
                 opened += lit(560,125,60,105)
-                if (f == mode.start+70) File("build/studio-loading-$mode.png").writeBytes(bytes)
-                if (f == mode.start+OPENING+30) File("build/studio-opened-$mode.png").writeBytes(bytes)
+                if (f == BOOT_FRAMES+70) File("build/studio-loading-$mode.png").writeBytes(bytes)
+                if (f == BOOT_FRAMES+OPENING+30) File("build/studio-opened-$mode.png").writeBytes(bytes)
             }
             assertTrue(loaded[1] > loaded[0]+200,"$mode+$wait loads: $loaded")
             assertTrue(opened.take(3).max() < opened[3]/4,"$mode+$wait opens: $opened")
@@ -148,7 +146,7 @@ class StudioTest {
     fun panelsFollowTheWindowsCorners() {
         for ((width,height) in listOf(1050 to 450, 600 to 600, 400 to 800)) {
             val scene = ImageComposeScene(width,height) {
-                StudioFrame(StudioMode.Paralyzer, Modifier.background(Color.Black)) { StudioMode.Paralyzer.start+300 }
+                StudioFrame(Modifier.background(Color.Black), { Scan(StudioMode.Paralyzer, StudioMode.Paralyzer.values, BOOT_FRAMES) }) { BOOT_FRAMES+300 }
             }
             val image = try { scene.render().use { ImageIO.read(it.encodeToData()!!.bytes.inputStream()) } } finally { scene.close() }
             val side = min(width,height)/4
@@ -165,6 +163,78 @@ class StudioTest {
         assertEquals("0", counting("0", .015f, 9))
         assertEquals(listOf("43.58", "28.13"), listOf(3860, 3873).map { warningReading(StudioMode.Warning.values, it) })
         assertEquals("25.9", warningReading(StudioMode.Warning.values, 4184))
+    }
+
+    /** Whatever keeps running must look the same a moment before and after a new scan begins. */
+    @Test
+    fun scansCarryOn() {
+        val at = BOOT_FRAMES+700
+        for (before in StudioMode.entries) for (after in StudioMode.entries) {
+            val first = Scan(before,before.values,BOOT_FRAMES)
+            val second = Scan(after,after.values,at,last = first)
+            val images = mutableListOf<java.awt.image.BufferedImage>()
+            render(first,listOf(at),440) { _, bytes -> images += ImageIO.read(bytes.inputStream()) }
+            render(second,listOf(at,at+6),440) { _, bytes -> images += ImageIO.read(bytes.inputStream()) }
+            fun apart(a: Int, b: Int): Double {
+                val (p, q) = listOf(images[a],images[b]).map { it.getRGB(0,0,440,247,null,0,440) }
+                return p.indices.sumOf { i -> listOf(0,8,16).sumOf { abs((p[i] shr it and 255)-(q[i] shr it and 255)) } }.toDouble()/p.size
+            }
+            assertEquals(0.0,apart(0,1),"$before to $after jumps")
+            assertTrue(apart(1,2) < 12,"$before to $after changes by ${apart(1,2)}")
+        }
+    }
+
+    @Test
+    fun swayIsSmooth() {
+        for (seed in 1..7) for (t in 0..20000) {
+            assertTrue(abs(sway(t+1f,seed.toFloat())-sway(t.toFloat(),seed.toFloat())) < .05f)
+            assertTrue(abs(sway(t.toFloat(),seed.toFloat())) <= 1f)
+        }
+    }
+
+    /** Changing the mode again and again, even before the last one has loaded, never makes anything jump. */
+    @Test
+    fun quickChangesDontJump() {
+        for (pace in listOf(3,9,14,25)) {
+            val play = StudioPlay(false,StudioMode.Paralyzer)
+            repeat(12) { i ->
+                play.step(pace)
+                fun picture(): IntArray {
+                    var image = IntArray(0)
+                    render(play.scan,listOf(play.now),440) { _, bytes -> image = ImageIO.read(bytes.inputStream()).getRGB(0,0,440,247,null,0,440) }
+                    return image
+                }
+                val before = picture()
+                play.show(StudioMode.entries[(i+1)%7])
+                val after = picture()
+                val change = before.indices.sumOf { p -> listOf(0,8,16).sumOf { abs((before[p] shr it and 255)-(after[p] shr it and 255)) } }.toDouble()/before.size
+                assertTrue(change < .05,"changes by $change at pace $pace, $i")
+            }
+        }
+    }
+
+    @Test
+    fun quickChangesKeepTheWholePicture() {
+        val play = StudioPlay(false,StudioMode.Paralyzer)
+        repeat(12) { i ->
+            play.show(StudioMode.entries[i%7])
+            play.step(4)
+            val shown = pictures(play.scan,play.now)
+            assertEquals(1f,shown.sumOf { it.third.toDouble() }.toFloat(),.001f)
+            assertTrue(shown.size <= 5)
+        }
+        // Replaying or scrubbing never moves the HUD's own clock.
+        val now = play.now
+        play.show(StudioMode.Zero)
+        play.seek(200)
+        assertEquals(now,play.now)
+        assertEquals(200,play.elapsed)
+        // During the startup, a new target only changes what follows it.
+        val fresh = StudioPlay(true,StudioMode.Paralyzer)
+        fresh.step(100)
+        fresh.show(StudioMode.Warning)
+        assertEquals(100,fresh.now)
+        assertEquals(BOOT_FRAMES,fresh.scan.start)
     }
 
     @Test

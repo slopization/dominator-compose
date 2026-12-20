@@ -55,6 +55,8 @@ class PlaygroundTest {
             val dragged = picture()
             File("build/playground-slider.png").writeBytes(dragged)
             assertFalse(first.contentEquals(dragged))
+            // Let the new mode finish dissolving in.
+            picture(40)
             // Pausing holds the picture still, so only the edit can change it.
             click(44f, 697f)
             click(1100f, 259f)
