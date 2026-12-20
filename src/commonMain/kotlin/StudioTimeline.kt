@@ -56,6 +56,9 @@ internal fun opened(elapsed: Int) = elapsed.track(5 to 0f, 10 to .19f, 15 to .41
 // Warning scans the same target again at this interval.
 internal const val LOOP = 324
 
+// It starts to read the target this many frames before the reading changes.
+internal const val LATER = 85
+
 /** The video's frame at which Warning starts counting toward its [index]th update. */
 internal fun updateFrame(index: Int) = 3859+index*LOOP
 

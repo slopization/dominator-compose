@@ -36,7 +36,7 @@ The desktop app has these controls:
 
 ![The playground, with the HUD on the left and its controls on the right](docs/playground.jpg)
 
-In the playground you can change the HUD's values while it runs and scrub through the animation. **Copy as Kotlin** copies a `StudioHud` call with the values you changed.
+In the playground you can change the HUD's values while it runs and scrub through the animation. A new reading waits until you press **Update** or <kbd>Enter</kbd>. The number on the gauge then counts to it, as it does in Warning. Other changes show right away. **Copy as Kotlin** copies a `StudioHud` call with the values you changed.
 
 ## Use it in your app
 

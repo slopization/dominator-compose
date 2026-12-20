@@ -4,6 +4,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlin.math.max
+
+// The gauge prints its reading this many frames after it opens, and everything has come to rest by the second.
+private const val READING = 44
+private const val RESTING = 270
+
+// How long the sight reads the target again before the reading changes, and how long the change then takes.
+private const val RESCAN = 50
+private const val CHANGE = 25
+
+/** New readings that replace those [from] before. They start to count at the video's frame [at], [lead] frames after the update. */
+internal data class Change(val from: List<String>, val at: Int, val lead: Int)
 
 /**
  * One scan of a target. It began at the HUD's frame [start] and loads for [wait] extra frames.
@@ -13,13 +25,34 @@ import androidx.compose.runtime.setValue
  */
 internal data class Scan(
     val mode: StudioMode, val values: StudioValues, val start: Int, val wait: Int = 0,
-    val since: Int = start, override val last: Scan? = null, override val settled: Boolean = false
+    val since: Int = start, override val last: Scan? = null, override val settled: Boolean = false, val change: Change? = null
 ) : Chained<Scan> {
     /** The video's frame that this scan has reached at the HUD's frame [now]. */
     fun clock(now: Int) = if (settled) Int.MAX_VALUE/2 else mode.scan-OPENING-wait+now-start
 
+    /** What every gauge reads at the HUD's frame [now]. */
+    fun readings(now: Int): List<String> {
+        val f = clock(now)
+        val all = if (mode == StudioMode.SG) values.targets else listOf(values.reading)
+        return when {
+            mode == StudioMode.Warning && values.updates.isNotEmpty() && f >= updateFrame(0) -> listOf(warningReading(values,f))
+            change == null -> all
+            else -> all.mapIndexed { i, to -> between(change.from.getOrElse(i) { "" },to,f.ramp(change.at,change.at+15)) }
+        }
+    }
+
+    /** How many frames ago the reading began to change, negative while the sight still reads the target again. Null if neither has begun. */
+    fun rescan(now: Int): Int? {
+        val f = clock(now)
+        val later = if (mode == StudioMode.Warning) values.updates.indices.map(::updateFrame).lastOrNull { f >= it-LATER } else null
+        return (later ?: change?.at?.takeIf { f >= it-change.lead })?.let { f-it }
+    }
+
+    /** How many frames this scan takes to show everything once. */
+    val length get() = max(sequenceLength(mode,values)+wait,if (change == null) 0 else change.at+CHANGE-mode.scan+OPENING+wait)
+
     override fun age(now: Int) = now-since
-    override fun finished(now: Int) = now-start > sequenceLength(mode,values)+wait
+    override fun finished(now: Int) = now-start > length
     override fun after(last: Scan) = copy(last = last)
     override fun settle() = copy(last = null, settled = true)
 }
@@ -45,15 +78,36 @@ internal class StudioPlay(val startup: Boolean, mode: StudioMode, values: Studio
         scan = if (booting) Scan(mode,values,BOOT_FRAMES,randomWait()) else Scan(mode,values,now,randomWait(),last = scan.kept(now))
     }
 
+    /**
+     * Changes the reading on the open gauge, as [StudioMode.Warning] does with its later ones.
+     * If that calls for another [mode], the sight and the dials dissolve into that mode's meanwhile.
+     */
+    fun update(mode: StudioMode, values: StudioValues) {
+        val open = scan.clock(now)-scan.mode.scan
+        // Without a reading to change, the scan just goes on to the new one.
+        val same = mode == scan.mode && values.targets.size == scan.values.targets.size
+        if (booting || open < READING) return if (same) report(values) else show(mode,values)
+        // Several gauges cannot become one.
+        if (mode != scan.mode && StudioMode.SG in listOf(mode,scan.mode)) return show(mode,values)
+        val resting = open >= RESTING && opened(scan.age(now)) == 1f && scan.rescan(now).let { it == null || mode != StudioMode.Warning && it >= CHANGE }
+        val seamless = resting && same
+        // Only the reticle shows that the sight reads again. The other sights would seem to ignore the update.
+        val lead = if (seamless && mode in listOf(StudioMode.Eliminator,StudioMode.Decomposer,StudioMode.SG)) 12 else RESCAN
+        val change = Change(scan.readings(now),mode.scan+RESTING+lead,lead)
+        val start = now-OPENING-scan.wait-RESTING
+        scan = if (seamless) scan.copy(values = values,start = start,change = change)
+            else Scan(mode,values,start,scan.wait,now,scan.kept(now),change = change)
+    }
+
     /** Changes what the current scan reports. */
     fun report(values: StudioValues) {
         if (scan.values != values) scan = scan.copy(values = values)
     }
 
-    /** Moves the scan, but not the HUD around it, to [frame]. With [seen], the last picture's dissolve moves along. */
-    fun seek(frame: Int, seen: Boolean = true) {
+    /** Moves the scan, but not the HUD around it, to [frame]. */
+    fun seek(frame: Int) {
         if (startup && scan.last == null && (booting || frame < 0)) now = (BOOT_FRAMES+frame).coerceAtLeast(0)
-        else (now-frame.coerceAtLeast(0)).let { scan = scan.copy(start = it, since = if (seen) it else scan.since) }
+        else (now-frame.coerceAtLeast(0)).let { scan = scan.copy(start = it, since = it) }
     }
 
     /** Moves everything by [frames], but not back past the current scan's beginning. */

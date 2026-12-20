@@ -194,8 +194,9 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
     // How far the window's edges are from where they are at 16:9.
     val shift = Offset(view.right,view.bottom)-drawn
     val scanFrame = f - mode.scan
-    val rescan = if (mode != StudioMode.Warning) Int.MIN_VALUE
-        else values.updates.indices.map(::updateFrame).lastOrNull { f >= it-85 }?.let { f-it } ?: Int.MIN_VALUE
+    val rescan = if (boot) null else scan.rescan(now)
+    // Whether the reading grows, counts and shrinks again. Afterwards it looks as it did before.
+    val again = rescan != null && rescan > -18
     // How far the interface has turned from its usual color to the alert color.
     val turned = when (mode) {
         StudioMode.Decomposer -> f.ramp(1523,1527)
@@ -961,7 +962,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             val places = listOf(Offset(-210.5f,12.5f),Offset(-184.5f,-105.5f),Offset(-80.5f,-169.5f),Offset(91.5f,-182.5f),Offset(177.5f,-96f),Offset(204f,27f))
             val delays = listOf(0,4,2,4,6,3)
             val rates = listOf(.0053f,.0116f,.0128f,.0083f,.0042f,.015f)
-            values.targets.forEachIndexed { i, reading ->
+            scan.readings(now).forEachIndexed { i, reading ->
                 val age = scanFrame-delays[i]
                 val out = age.travel()
                 translate(places[i].x*out,places[i].y*out) { gauge(reading,age,rates[i]) }
@@ -974,14 +975,14 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
                 StudioMode.Warning -> .0372f
                 else -> .015f
             }
-            translate(home.x*travel,home.y*travel) { gauge(values.reading,scanFrame,rate) }
+            translate(home.x*travel,home.y*travel) { gauge(scan.readings(now).firstOrNull().orEmpty(),scanFrame,rate) }
         }
     }
 
     /** The bright arc that runs around the reticle while a target is being read. */
     fun sweep() {
         val age = when {
-            rescan != Int.MIN_VALUE -> rescan+85
+            rescan != null -> rescan+(if (scan.change != null && f < scan.change.at+LATER) scan.change.lead else LATER)
             boot -> -1
             // A longer wait fills the arc more slowly.
             else -> (scanFrame+42+wait).let { if (it < 35+wait) it*35f/(35+wait) else it-wait.toFloat() }
@@ -1233,8 +1234,8 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             val angle = i*1f
             val turn = angle*PI.toFloat()/180
             // Each spike flickers in place; the ring itself does not turn.
-            val noise = sin(turn*9)*.3f+sin(turn*23+1)*(.25f+.2f*sin(t*.21f+i*.7f))+sin(turn*61+1)*(.2f+.2f*sin(t*.33f+i*1.9f))+sin(turn*143)*.25f
-            val clump = .5f+.22f*sin(turn*5+t*.11f)+.18f*sin(turn*11-t*.155f+1)+.1f*sin(turn*23+t*.24f)+.08f*sin(i*2.4f)
+            val noise = sin(turn*9)*.3f+sin(turn*23+1)*(.25f+.2f*sin(now*.21f+i*.7f))+sin(turn*61+1)*(.2f+.2f*sin(now*.33f+i*1.9f))+sin(turn*143)*.25f
+            val clump = .5f+.22f*sin(turn*5+now*.11f)+.18f*sin(turn*11-now*.155f+1)+.1f*sin(turn*23+now*.24f)+.08f*sin(i*2.4f)
             val start = lerp(around(flare,angle),Color(0xfff08a28),heat)
             rotate(angle,origin) {
                 drawLine(lerp(start,color,cooled).copy(if (decompose) 1-t.ramp(22,32) else shown),
@@ -1313,32 +1314,26 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
     }
 
     /** The box that flares behind a new reading. Its right edge runs out while it brightens. */
-    fun flash(score: String, t: Int, color: Color) {
-        val value = if (mode == StudioMode.Warning && f >= updateFrame(0)) warningReading(values,f) else score
+    fun flash(value: String, t: Int, color: Color) {
         if (value.isEmpty() || value.isWord()) return
-        val again = rescan > -18 && rescan != Int.MIN_VALUE
         val grade = !value.isNumber()
         val late = if (grade && t >= 67) t-1 else t
-        val shown = if (again) rescan.track(-9 to 0f, -8 to .05f, -7 to .2f, -6 to .37f, -5 to .6f, -4 to .8f, -3 to .9f, -2 to 1f, 9 to 1f, 10 to .68f, 11 to .4f, 12 to .21f, 13 to .07f, 14 to 0f)
+        val shown = if (again) rescan!!.track(-9 to 0f, -8 to .05f, -7 to .2f, -6 to .37f, -5 to .6f, -4 to .8f, -3 to .9f, -2 to 1f, 9 to 1f, 10 to .68f, 11 to .4f, 12 to .21f, 13 to .07f, 14 to 0f)
             else late.track(51 to 0f, 52 to .05f, 53 to .2f, 54 to .37f, 55 to .59f, 56 to .77f, 57 to .86f, 58 to 1f, 69 to 1f, 70 to .68f, 71 to .42f, 72 to .2f, 73 to .08f, 74 to 0f)
         if (shown <= 0f) return
-        val run = if (again) rescan+61 else t
+        val run = if (again) rescan!!+61 else t
         val width = if (grade) extent(value,"A+",39.3f,80f,300,FontFamily.SansSerif)*run.track(55 to 1.73f, 57 to 1.96f, 60 to 2.14f, 65 to 2.31f)
             else run.track(53 to 80f, 54 to 105f, 55 to 125f, 56 to 142f, 57 to 156f, 58 to 165f, 59 to 170f)
         // Teal first, then the gauge's color. Warning's stays teal.
-        val turn = if (mode == StudioMode.Warning) 0f else t.track(55 to 0f, 56 to .1f, 58 to .7f, 59 to 1f)
+        val turn = if (mode == StudioMode.Warning) 0f else run.track(55 to 0f, 56 to .1f, 58 to .7f, 59 to 1f)
         val full = if (mode == StudioMode.Eliminator) .65f else .5f
-        val fade = if (color == frost) t.track(59 to 1f, 69 to .78f) else 1f
+        val fade = if (color == frost) run.track(59 to 1f, 69 to .78f) else 1f
         drawRect(lerp(teal,color,turn).copy(full*shown*fade),Offset(-37.4f,-47.5f),Size(width,49.8f))
     }
 
     fun reading(score: String, t: Int, color: Color, rate: Float) {
         val sans = FontFamily.SansSerif
-        val value = when {
-            mode == StudioMode.Warning && f >= updateFrame(0) -> warningReading(values,f)
-            score.isNumber() -> counting(score,rate,58-t)
-            else -> score
-        }
+        val value = if (score.isNumber()) counting(score,rate,58-t) else score
         // Grades are set large like numbers. Longer words snap on, blink off three times, and stay.
         val grade = !value.isNumber() && !value.isWord()
         if (value.isWord()) {
@@ -1349,12 +1344,11 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             label(value,-34.4f,-12.9f,cap,Color(0xffd80c0c).copy(.25f*alpha),-34.4f+span,900,sans)
             return
         }
-        val again = rescan > -18 && rescan != Int.MIN_VALUE
         // A grade runs a frame behind from its flash on.
         val late = if (grade && t >= 66) t-1 else t
         // The reading grows to double size, flashes, then drops into the dial and blinks three times.
         val size = when {
-            again -> rescan.track(-10 to 1f, -9 to 1.18f, -8 to 1.4f, -7 to 1.61f, -6 to 1.76f, -5 to 1.88f, -4 to 1.95f, 18 to 1.95f, 19 to 1.8f, 20 to 1.65f, 21 to 1.46f, 22 to 1.23f, 23 to 1.09f, 24 to 1.02f, 25 to 1f)
+            again -> rescan!!.track(-10 to 1f, -9 to 1.18f, -8 to 1.4f, -7 to 1.61f, -6 to 1.76f, -5 to 1.88f, -4 to 1.95f, 18 to 1.95f, 19 to 1.8f, 20 to 1.65f, 21 to 1.46f, 22 to 1.23f, 23 to 1.09f, 24 to 1.02f, 25 to 1f)
             t < 66 -> t.track(48 to 1f, 49 to 1.18f, 50 to 1.39f, 51 to 1.61f, 52 to 1.77f, 53 to 1.89f, 54 to 1.95f, 57 to 1.98f)
             else -> late.track(76 to 1.98f, 77 to 1.86f, 78 to 1.68f, 79 to 1.5f, 80 to 1.31f, 81 to 1.13f, 82 to 1f)
         }

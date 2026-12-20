@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -29,6 +30,9 @@ private val bright = Color(0xffe8f4f5)
 private val muted = Color(0xff8fa5a9)
 private val wrong = Color(0xffff7474)
 
+/** Readings that wait for Update. The slider may call for another [mode] than the one on screen. */
+private data class Draft(val mode: StudioMode, val reading: String, val targets: List<String>, val updates: List<String>)
+
 /** A live HUD beside controls for everything it reports. */
 @Composable
 internal fun Playground() {
@@ -38,9 +42,10 @@ internal fun Playground() {
     var startup by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var resets by remember { mutableIntStateOf(0) }
+    var pending by remember { mutableStateOf<Draft?>(null) }
     val play = remember(startup) { StudioPlay(startup,mode,values) }
     val opening = if (startup && play.scan.last == null) BOOT_FRAMES else 0
-    val length = opening+sequenceLength(mode,values)+play.scan.wait
+    val length = opening+play.scan.length
 
     fun edit(change: StudioValues.() -> StudioValues) {
         edits[mode] = (edits[mode] ?: mode.values).change()
@@ -48,7 +53,22 @@ internal fun Playground() {
     }
     fun choose(next: StudioMode) {
         mode = next
+        pending = null
         play.show(next,edits[next] ?: next.values)
+        playing = true
+    }
+
+    // New readings wait here. Then they replace the one on screen as Warning's later readings do.
+    val current = Draft(mode,values.reading,values.targets,values.updates)
+    val draft = pending ?: current
+    fun prepare(change: Draft.() -> Draft) { pending = (pending ?: current).change().takeIf { it != current } }
+    fun update() {
+        val (next, reading, targets, updates) = pending ?: return
+        val old = edits[next] ?: next.values
+        edits[next] = if (next == mode) old.copy(reading = reading, targets = targets, updates = updates) else old.copy(reading = reading)
+        mode = next
+        pending = null
+        play.update(next,edits.getValue(next))
         playing = true
     }
 
@@ -71,17 +91,10 @@ internal fun Playground() {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(20.dp,16.dp), Arrangement.spacedBy(12.dp)) {
                 Heading("Crime coefficient")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val shown = values.reading.toDoubleOrNull()?.takeIf { it.isFinite() && mode != StudioMode.SG }
+                    val shown = draft.reading.toDoubleOrNull()?.takeIf { it.isFinite() && draft.mode != StudioMode.SG }
                     Slide("Crime coefficient",(shown ?: 0.0).toFloat().coerceIn(0f,400f),400f,Modifier.weight(1f)) {
                         val coefficient = (it*10).roundToInt()/10.0
-                        val next = studioModeFor(coefficient)
-                        edits[next] = (edits[next] ?: next.values).copy(reading = studioValuesFor(coefficient).reading)
-                        if (next != mode) choose(next) else play.report(edits.getValue(next))
-                        // Crossing a threshold changes the mode. Skip to its reading so the number stays in view,
-                        // before Warning's later readings replace it.
-                        val settled = OPENING+play.scan.wait+110
-                        val replaced = next == StudioMode.Warning && play.elapsed > updateFrame(0)-next.scan+OPENING+play.scan.wait-60
-                        if (play.elapsed < settled || replaced) play.seek(settled,seen = false)
+                        prepare { copy(mode = studioModeFor(coefficient), reading = studioValuesFor(coefficient).reading) }
                     }
                     Note(shown?.let { "%.2f".format(it) } ?: "–",Modifier.width(44.dp))
                 }
@@ -92,9 +105,14 @@ internal fun Playground() {
                 // Fields start over when they show another mode, or the same one reset.
                 key(mode,resets) {
                     Heading("Gauge")
-                    if (mode == StudioMode.SG) Entry("Readings, up to ${StudioValues.MAX_TARGETS}",values.targets,::written,{ listed(it).takeIf { all -> all.size <= StudioValues.MAX_TARGETS } }) { edit { copy(targets = it) } }
-                    else Words("Reading",values.reading) { edit { copy(reading = it) } }
-                    if (mode == StudioMode.Warning) Entry("Later readings",values.updates,::written,::listed) { edit { copy(updates = it) } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                        // A slider's reading for another mode shows in the same field until it is applied.
+                        if (draft.mode == StudioMode.SG) Entry("Readings, up to ${StudioValues.MAX_TARGETS}",draft.targets,::written,{ listed(it).takeIf { all -> all.size <= StudioValues.MAX_TARGETS } },
+                            Modifier.weight(1f),submit = ::update) { prepare { copy(targets = it) } }
+                        else Words(if (draft.mode == mode) "Reading" else "Reading, switches to ${draft.mode.name}",draft.reading,Modifier.weight(1f),::update) { prepare { copy(reading = it) } }
+                        Choice("Update",pending != null,enabled = pending != null) { update() }
+                    }
+                    if (mode == StudioMode.Warning) Entry("Later readings",draft.updates,::written,::listed,submit = ::update) { prepare { copy(updates = it) } }
                     Words("Threshold, empty for none",values.threshold.orEmpty()) { edit { copy(threshold = it.ifBlank { null }) } }
                     Words("Verdict",values.verdict) { edit { copy(verdict = it) } }
                     // Decomposer's gauge drops its bars as soon as it opens.
@@ -122,7 +140,7 @@ internal fun Playground() {
                         copied++
                     }
                     LaunchedEffect(copied) { if (copied > 0) { delay(1500); copied = 0 } }
-                    Choice("Reset ${mode.name}",false) { edits.remove(mode); play.report(mode.values); resets++ }
+                    Choice("Reset ${mode.name}",false) { edits.remove(mode); pending = null; play.report(mode.values); resets++ }
                 }
             }
             VerticalScrollbar(rememberScrollbarAdapter(scroll),Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(2.dp),
@@ -187,25 +205,26 @@ private fun Heading(text: String) = BasicText(text,Modifier.padding(top = 6.dp).
 private fun Note(text: String, modifier: Modifier = Modifier) = BasicText(text,modifier,TextStyle(muted,12.sp),maxLines = 1)
 
 @Composable
-private fun Choice(text: String, chosen: Boolean, act: () -> Unit) {
+private fun Choice(text: String, chosen: Boolean, enabled: Boolean = true, act: () -> Unit) {
     val shape = RoundedCornerShape(4.dp)
     BasicText(text,Modifier.clip(shape).background(if (chosen) accent else raised).border(1.dp,if (chosen) accent else edge,shape)
-        .clickable(role = Role.Button,onClick = act).semantics { selected = chosen }.padding(10.dp,6.dp),
-        TextStyle(if (chosen) Color.Black else bright,13.sp),maxLines = 1)
+        .clickable(enabled,role = Role.Button,onClick = act).semantics { selected = chosen }.padding(10.dp,6.dp),
+        TextStyle(if (chosen) Color.Black else if (enabled) bright else muted,13.sp),maxLines = 1)
 }
 
 @Composable
-private fun Words(name: String, value: String, modifier: Modifier = Modifier, change: (String) -> Unit) = Entry(name,value,{ it },{ it },modifier,change = change)
+private fun Words(name: String, value: String, modifier: Modifier = Modifier, submit: (() -> Unit)? = null, change: (String) -> Unit) =
+    Entry(name,value,{ it },{ it },modifier,submit = submit,change = change)
 
 @Composable
 private fun Swatch(color: Color, chosen: Boolean, act: () -> Unit) = Box(Modifier.size(26.dp).clip(CircleShape)
     .border(2.dp,if (chosen) bright else edge,CircleShape).clickable(role = Role.Button,onClick = act)
     .semantics { contentDescription = hex(color); selected = chosen }.padding(5.dp).background(color,CircleShape))
 
-/** A labelled text field. Text that is not [valid] stays in the field, marked, and changes nothing. */
+/** A labelled text field. Text that is not [valid] stays in the field, marked, and changes nothing. Enter calls [submit]. */
 @Composable
 private fun <T> Entry(name: String, value: T, format: (T) -> String, parse: (String) -> T?, modifier: Modifier = Modifier,
-                      valid: (String) -> Boolean = { parse(it) != null }, change: (T) -> Unit) {
+                      valid: (String) -> Boolean = { parse(it) != null }, submit: (() -> Unit)? = null, change: (T) -> Unit) {
     var text by remember { mutableStateOf(format(value)) }
     val good = valid(text)
     // Something else, such as the slider, may have changed the value.
@@ -218,7 +237,11 @@ private fun <T> Entry(name: String, value: T, format: (T) -> String, parse: (Str
             text = typed
             @Suppress("UNCHECKED_CAST")
             if (valid(typed)) change(parse(typed) as T)
-        },Modifier.fillMaxWidth().semantics { contentDescription = name },textStyle = TextStyle(bright,13.sp),singleLine = true,
+        },Modifier.fillMaxWidth().onPreviewKeyEvent {
+            val enter = submit != null && (it.key == Key.Enter || it.key == Key.NumPadEnter)
+            if (enter && good && it.type == KeyEventType.KeyDown) submit!!()
+            enter
+        }.semantics { contentDescription = name },textStyle = TextStyle(bright,13.sp),singleLine = true,
             interactionSource = source,cursorBrush = SolidColor(accent)) { field ->
             val shape = RoundedCornerShape(4.dp)
             Box(Modifier.background(raised,shape).border(1.dp,if (!good) wrong else if (focused) accent else edge,shape).padding(8.dp,7.dp)) { field() }

@@ -184,6 +184,66 @@ class StudioTest {
         }
     }
 
+    private fun picture(play: StudioPlay): IntArray {
+        var image = IntArray(0)
+        render(play.scan,listOf(play.now),440) { _, bytes -> image = ImageIO.read(bytes.inputStream()).getRGB(0,0,440,247,null,0,440) }
+        return image
+    }
+
+    private fun apart(a: IntArray, b: IntArray) =
+        a.indices.sumOf { i -> listOf(0,8,16).sumOf { abs((a[i] shr it and 255)-(b[i] shr it and 255)) } }.toDouble()/a.size
+
+    /** An update starts from the picture on screen, whenever it comes, and ends at the new reading. */
+    @Test
+    fun updatesChangeTheReadingInPlace() {
+        val warning = StudioMode.Warning.values
+        for (at in listOf(100,150,200,400,560,640,900,2000)) for ((mode, next, values) in listOf(
+            Triple(StudioMode.Paralyzer,StudioMode.Paralyzer,StudioMode.Paralyzer.values.copy(reading = "187.4")),
+            Triple(StudioMode.Paralyzer,StudioMode.Eliminator,StudioMode.Eliminator.values.copy(reading = "366.7")),
+            Triple(StudioMode.Eliminator,StudioMode.Eliminator,StudioMode.Eliminator.values.copy(reading = "412")),
+            Triple(StudioMode.Decomposer,StudioMode.Zero,StudioMode.Zero.values.copy(reading = "12.5")),
+            Triple(StudioMode.SG,StudioMode.SG,StudioMode.SG.values.copy(targets = listOf("1","2"))),
+            Triple(StudioMode.SG,StudioMode.Warning,warning.copy(reading = "60")),
+            Triple(StudioMode.Warning,StudioMode.Warning,warning.copy(reading = "88.8"))
+        )) {
+            val play = StudioPlay(false,mode)
+            play.step(at+play.scan.wait)
+            val before = picture(play)
+            play.update(next,values)
+            val change = apart(before,picture(play))
+            assertTrue(change < .05,"$mode to $next at $at jumps by $change")
+            play.step(OPENING+play.scan.wait+60)
+            assertEquals(if (next == StudioMode.SG) values.targets else listOf(values.reading),play.scan.readings(play.now),"$mode to $next at $at")
+        }
+    }
+
+    @Test
+    fun updatesCountLikeWarning() {
+        val play = StudioPlay(false,StudioMode.Paralyzer)
+        play.step(600)
+        val start = play.now
+        play.update(StudioMode.Eliminator,StudioMode.Eliminator.values.copy(reading = "366.70"))
+        fun readingAt(frame: Int) = play.scan.readings(start+frame).single()
+        assertEquals(listOf("102.98","102.98"),listOf(readingAt(0),readingAt(50)))
+        val between = (51..64).map { readingAt(it).toDouble() }
+        assertEquals(between.sorted().distinct(),between)
+        assertEquals("366.70",readingAt(65))
+        // Another one in the middle of it goes on from the number on screen.
+        play.step(57)
+        val middle = readingAt(57)
+        play.update(StudioMode.Eliminator,StudioMode.Eliminator.values.copy(reading = "300.00"))
+        assertEquals(middle,play.scan.readings(play.now).single())
+        // Warning's own later readings follow the new one.
+        val warning = StudioPlay(false,StudioMode.Warning)
+        warning.step(5000)
+        assertEquals("0.0",warning.scan.readings(warning.now).single())
+        warning.update(StudioMode.Warning,StudioMode.Warning.values.copy(reading = "88.8"))
+        warning.step(100)
+        assertEquals("88.8",warning.scan.readings(warning.now).single())
+        warning.step(250)
+        assertEquals("27.10",warning.scan.readings(warning.now).single())
+    }
+
     @Test
     fun swayIsSmooth() {
         for (seed in 1..7) for (t in 0..20000) {
