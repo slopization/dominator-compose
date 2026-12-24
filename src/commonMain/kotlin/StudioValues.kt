@@ -99,12 +99,13 @@ internal fun decimal(n: Long, places: Int): String {
 /** How far the count has come [t] frames after its gauge opens. It counts up once at its usual size, then the last part again, enlarged. */
 internal fun counted(t: Int) = (1-((if (t < 49) 48 else 56)-t)/11.26f).coerceIn(0f,1f)
 
-/** The number [s] when its count has come [share] of the way. It starts from 106.12, or not quite halfway if the number is small. */
+/** The number [s] when its count has come [share] of the way. It starts from 106.12, not quite halfway if the number is close to that, or almost 0 below 100. */
 internal fun counting(s: String, share: Float): String {
     if (share >= 1f) return s
     val places = places(s)
     val end = s.replace(".","").toLong()
-    val from = min(106.12*10.0.pow(places),.487*end)
+    val unit = 10.0.pow(places)
+    val from = if (end < 100*unit) min(.12*unit,end.toDouble()) else min(106.12*unit,.487*end)
     return decimal((from+(end-from)*share).toLong(),places)
 }
 

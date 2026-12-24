@@ -26,8 +26,8 @@ internal class Pause(val from: Int, val to: Int, val extra: IntRange)
 internal val PAUSES = listOf(
     // The color wheel spins before the result is known,
     Pause(11,15,-2..8),
-    // the plate stays empty before the reading,
-    Pause(32,35,0..6),
+    // the plate stays empty before the reading, once the threshold has settled,
+    Pause(33,34,0..6),
     // the enlarged reading is held,
     Pause(61,68,-3..8),
     // and it settles before the safety and the sight react.
@@ -99,6 +99,9 @@ internal fun warningReading(values: StudioValues, frame: Int): String {
     val from = if (index == 0) values.reading else values.updates[index-1]
     return between(from, values.updates[index], frame.ramp(updateFrame(index), updateFrame(index)+15))
 }
+
+/** How far the threshold has shrunk into its corner [t] frames after the gauge opens. It has to be done before the pause that follows. */
+internal fun shrunk(t: Int) = t.track(28 to 0f, 29 to .35f, 30 to .69f, 31 to .95f, 32 to 1f)
 
 /** Monotone cubic interpolation through measured (frame, value) pairs: smooth, but never past a key. */
 internal fun Int.track(vararg keys: Pair<Int, Float>): Float {

@@ -75,6 +75,18 @@ Pass `startup = false` to skip the 18-second startup.
 
 The HUD keeps running for as long as it's on screen. Changing the mode scans a new target and dissolves from the current picture, while the sight, globe, area bar, and dials carry on from where they were. Changing only `values` updates the HUD in place.
 
+### Follow a target
+
+The red mark stays in the middle of the sight. To make it follow someone, pass `aim`, which returns the target's position in pixels from the HUD's top-left corner, or `null` for the middle:
+
+```kotlin
+var face by remember { mutableStateOf<Offset?>(null) }  // Set by your own tracking.
+
+StudioHud(187.4, aim = { face })
+```
+
+The mark starts following when the gauge opens and never leaves the sight. It goes straight to each position, so smooth out any jumps yourself. The sights of `Decomposer` and `SG`, and Eliminator's zoomed one, don't use `aim`.
+
 ## Modes
 
 ![The other six modes: Paralyzer, Decomposer, SG, Permission, Zero, and Warning](docs/modes.jpg)
@@ -87,7 +99,7 @@ The HUD keeps running for as long as it's on screen. Changing the mode scans a n
 | `SG` | Up to six targets at once | Only when you pass it |
 | `Permission` | "ERROR" and a "Need Permission" notice; the HUD turns red | Only when you pass it |
 | `Zero` | A reading of 0 in a white gauge | Below 40 |
-| `Warning` | A reading that can be scanned again; the HUD turns red | From 40 to below 100 |
+| `Warning` | A reading in a teal gauge; if it has `updates`, it is scanned again and the HUD turns red | From 40 to below 100 |
 
 Every scan locks on and loads before its gauge opens, which takes at least 1.5 seconds. The loading time varies at random by up to another 1.5 seconds with each scan. The short pauses around the reading vary a little too, but the order and speed of everything between them stay the same.
 
@@ -170,6 +182,6 @@ The desktop app and playground are in `src/desktopMain/kotlin`.
 
 ## Credits
 
-- The Studio HUD is based on [UI Studio's Dominator video](https://www.youtube.com/watch?v=BL_Xc48OuiQ). Its animations are measured from the video, but it runs continuously instead of following the video's sequence. The timing and look of its scans, from the lock-on to the released safety, follow a scene in *Psycho-Pass: Sinners of the System* Case 1. The Eliminator's zoom follows a later scene in the same film.
+- The Studio HUD is based on [UI Studio's Dominator video](https://www.youtube.com/watch?v=BL_Xc48OuiQ). Its animations are measured from the video, but it runs continuously instead of following the video's sequence. The timing and look of its scans, from the lock-on to the released safety, follow a scene in *Psycho-Pass: Sinners of the System* Case 1. The Eliminator's zoom, and the looks of a single `Warning` reading and of `Zero`, follow later scenes in the same film.
 - The classic HUD's `Flat` style is redrawn from [hoge's recreation of the old design](https://www.youtube.com/watch?v=1Okj50Cgmys).
 - The fonts are Roboto Condensed and Saira Stencil One, both under the SIL Open Font License 1.1. The license texts are in [`licenses`](licenses).

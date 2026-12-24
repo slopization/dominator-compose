@@ -3,6 +3,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import dev.dominator.hud.*
 import java.io.File
@@ -60,12 +61,12 @@ class StudioTest {
 
     /** Draws the first scan after the startup. [frames] before [BOOT_FRAMES] are of the startup itself. */
     private fun render(mode: StudioMode, frames: Iterable<Int>, width: Int, values: StudioValues = mode.values, wait: Int = 0, check: (Int, ByteArray) -> Unit) =
-        render(Scan(mode, values, BOOT_FRAMES, wait), frames, width, check)
+        render(Scan(mode, values, BOOT_FRAMES, wait), frames, width, check = check)
 
-    private fun render(scan: Scan, frames: Iterable<Int>, width: Int, check: (Int, ByteArray) -> Unit) {
+    private fun render(scan: Scan, frames: Iterable<Int>, width: Int, aim: () -> Offset? = { null }, check: (Int, ByteArray) -> Unit) {
         val frame = mutableIntStateOf(0)
         val scene = ImageComposeScene(width, width*9/16) {
-            StudioFrame(Modifier.background(Color.Black), { scan }) { frame.intValue }
+            StudioFrame(Modifier.background(Color.Black), { scan }, aim) { frame.intValue }
         }
         try {
             for (i in frames) {
@@ -94,6 +95,63 @@ class StudioTest {
                 }
             }
         }
+    }
+
+    /** Warning turns red for a target it scans again, but not for a single reading. */
+    @Test
+    fun singleReadingsRaiseNoAlarm() {
+        fun red(values: StudioValues): Int {
+            var count = 0
+            render(StudioMode.Warning,listOf(BOOT_FRAMES+OPENING+270),1280,values) { _, bytes ->
+                val image = ImageIO.read(bytes.inputStream())
+                count = image.getRGB(0,0,1280,720,null,0,1280).count { (it shr 16 and 255) - (it shr 8 and 255) > 105 }
+            }
+            return count
+        }
+        // Only the mark in the sight is red.
+        assertTrue(red(studioValuesFor(99.0)) < 300)
+        assertTrue(red(StudioMode.Warning.values) > 3000)
+    }
+
+    /** The middle of the red mark, and of the sight around it. */
+    private fun marked(bytes: ByteArray): Pair<Offset, Offset> {
+        val image = ImageIO.read(bytes.inputStream())
+        fun middle(lit: (Int, Int, Int) -> Boolean): Offset {
+            val at = (280 until 440).flatMap { y -> (515 until 765).map { x -> x to y } }
+                .filter { (x, y) -> image.getRGB(x,y).let { lit(it shr 16 and 255,it shr 8 and 255,it and 255) } }
+            return Offset((at.minOf { it.first }+at.maxOf { it.first })/2f,(at.minOf { it.second }+at.maxOf { it.second })/2f)
+        }
+        return middle { r, g, b -> r > 150 && g < 90 && b < 90 } to middle { _, g, b -> g > 190 && b > 190 }
+    }
+
+    /** The sight drifts as a whole, but its mark stays in the middle unless it is given a target. */
+    @Test
+    fun markStaysBetweenTheArcs() {
+        for (mode in listOf(StudioMode.Paralyzer,StudioMode.Zero,StudioMode.Warning)) render(mode,listOf(20,40,150,400).map { BOOT_FRAMES+OPENING+it },1280) { f, bytes ->
+            val (mark, sight) = marked(bytes)
+            assertTrue((mark-sight).getDistance() <= 1.5f,"$mode $f: $mark in $sight")
+            // An arc stands on either side of it, inside the dashes.
+            val image = ImageIO.read(bytes.inputStream())
+            for (side in listOf(-1,1)) assertTrue((49..57).any { d ->
+                image.getRGB((sight.x+side*d).toInt(),sight.y.toInt()) and 255 > 120
+            },"$mode $f: no arc on side $side")
+        }
+    }
+
+    @Test
+    fun markFollowsItsAim() {
+        val scan = Scan(StudioMode.Paralyzer,StudioMode.Paralyzer.values,BOOT_FRAMES)
+        fun at(aim: Offset?): Pair<Offset, Offset> {
+            lateinit var found: Pair<Offset, Offset>
+            render(scan,listOf(BOOT_FRAMES+OPENING+150),1280,{ aim }) { _, bytes -> found = marked(bytes) }
+            return found
+        }
+        val near = Offset(660f,350f)
+        assertTrue((at(near).first-near).getDistance() <= 1.5f)
+        // It points toward a target outside the sight, but doesn't leave it.
+        val (mark, sight) = at(Offset(1200f,360f))
+        assertEquals(24*1280/880f,mark.x-sight.x,2f)
+        assertEquals(sight.y,mark.y,2f)
     }
 
     @Test
@@ -146,6 +204,35 @@ class StudioTest {
             assertTrue(shown.indexOf(80)-44 in 75..108,"$holds")
         }
         assertTrue(List(50) { randomHolds() }.distinct().size > 20)
+    }
+
+    /** The sight opens up for a new target and closes in on it as the arc fills, however long that takes. */
+    @Test
+    fun sightClosesInWhileAnalyzing() {
+        for (wait in listOf(0,LONGEST_WAIT)) {
+            val first = Scan(StudioMode.Paralyzer,StudioMode.Paralyzer.values,BOOT_FRAMES,wait)
+            val opens = BOOT_FRAMES+OPENING+wait
+            val sizes = (BOOT_FRAMES-20..opens+80).map { grip(first,it) }
+            assertEquals(1f,sizes.first())
+            assertEquals(1f,sizes.last())
+            assertEquals(1.12f,sizes.max(),.005f)
+            assertEquals(.955f,sizes.min(),.005f)
+            assertTrue(sizes.indexOf(sizes.max()) < sizes.indexOf(sizes.min()) && sizes.indexOf(sizes.min()) < opens-(BOOT_FRAMES-20))
+            // It never jumps, not even when another scan interrupts it.
+            for (at in listOf(opens-25,opens-14,opens+200)) {
+                val both = (BOOT_FRAMES-20 until at).map { grip(first,it) }+(at..at+300).map { grip(Scan(StudioMode.Zero,StudioMode.Zero.values,at,last = first),it) }
+                assertTrue(both.zipWithNext().all { (a, b) -> abs(a-b) < .04f },"$wait $at: ${both.zipWithNext().maxOf { (a, b) -> abs(a-b) }}")
+            }
+        }
+    }
+
+    /** The threshold snaps into its corner at the film's speed, however long the pause after it is. */
+    @Test
+    fun thresholdSettlesAtOnce() {
+        for (holds in listOf(PAUSES.map { it.extra.first },PAUSES.map { it.extra.last })) {
+            val sizes = (0..100).map { shrunk(filmFrame(it,holds)) }
+            assertEquals(3,sizes.count { it > 0f && it < 1f },"$holds: $sizes")
+        }
     }
 
     /** The same schedule everywhere: the sight loads while the gauge's place stays empty, then the gauge opens. */
@@ -202,6 +289,9 @@ class StudioTest {
     fun numbersCountTwice() {
         assertEquals(listOf("106.12", "118.63", "208.06", "218.00", "148.44", "218.00"), listOf(35, 38, 47, 48, 49, 56).map { counting("218.00", counted(it)) })
         assertEquals("0", counting("0", counted(40)))
+        // Below 100 the count starts from almost nothing, as for the 99.00 at 24:42.
+        assertEquals(listOf("0.12", "99.00"), listOf(35, 48).map { counting("99.00", counted(it)) })
+        assertEquals("0.05", counting("0.05", counted(35)))
         // The film's 421.00 starts from the same number and climbs by about 35 a frame.
         val film = listOf(106.12, 141.11, 176.09, 211.08, 246.07, 281.05, 316.04, 351.03, 386.01, 421.00)
         film.forEachIndexed { i, shown -> assertEquals(shown, counting("421.00", counted(Math.round((i+29)*1.2513).toInt())).toDouble(), 22.0) }
