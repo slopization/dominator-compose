@@ -357,6 +357,8 @@ class StudioTest {
             val frames = (0..scan.length).map { scan.clock(it)-mode.scan }
             val digits = frames.filter { it in 35..56 }.map { (counted(it)*9).toInt() }
             assertEquals((0..9)+(3..9),digits.filterIndexed { i, digit -> i == 0 || digits[i-1] != digit })
+            // Random holds must not shorten or stretch the verdict flash.
+            assertEquals((56..62).toList(),frames.filter { it in 56..62 })
             // The zoom starts before the dials turn, and the safety releases during the swap.
             val zoom = frames.indexOf(78)
             assertEquals((78..108).toList(),frames.subList(zoom,zoom+31))
@@ -509,6 +511,12 @@ class StudioTest {
         fresh.show(StudioMode.Warning)
         assertEquals(100,fresh.now)
         assertEquals(BOOT_FRAMES,fresh.scan.start)
+    }
+
+    @Test
+    fun startupCyclesThroughSearchAndAnalyse() {
+        assertEquals(listOf(-3f,-2f,-1f,0f,0f), listOf(163,166,170,173,190).map(::startupRow))
+        assertTrue((162..180).map(::startupRow).zipWithNext().all { (a,b) -> a <= b })
     }
 
     @Test
