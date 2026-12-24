@@ -113,6 +113,19 @@ class StudioTest {
         assertTrue(red(StudioMode.Warning.values) > 3000)
     }
 
+    /** A gauge's reflection stands out to the left of its border. */
+    @Test
+    fun gaugesCastAReflection() {
+        for (mode in listOf(StudioMode.Paralyzer,StudioMode.Eliminator,StudioMode.Zero)) render(mode,listOf(-10,28,150).map { BOOT_FRAMES+OPENING+it },1280) { f, bytes ->
+            val age = f-BOOT_FRAMES-OPENING
+            File("build/studio-reflection-$mode-$age.png").writeBytes(bytes)
+            val image = ImageIO.read(bytes.inputStream())
+            // The gauge's center is 178 and -70 units from the middle, and its border is 58 wide.
+            val brightest = (-74..-68).maxOf { image.getRGB((640+(178+it)*1280/880f).toInt(),(360-65*1280/880f).toInt()) and 255 }
+            assertEquals(age > 0,brightest > 120,"$mode $age: $brightest")
+        }
+    }
+
     /** The middle of the red mark, and of the sight around it. */
     private fun marked(bytes: ByteArray): Pair<Offset, Offset> {
         val image = ImageIO.read(bytes.inputStream())

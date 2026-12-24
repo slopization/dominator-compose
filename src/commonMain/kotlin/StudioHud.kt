@@ -1327,6 +1327,33 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
     /** Blurs a gauge by its speed until it lands, [t] frames after it leaves the sight. */
     fun flying(t: Int, block: () -> Unit) = soft(if (t < 5) t.track(-3 to 2f, 3 to 4f, 5 to 1f) else 0f,area=Rect(-90f,-90f,90f,90f),block=block)
 
+    /**
+     * The blurred reflection of a gauge's border on the glass behind it, a little to the left and below. Outside the gauge it is
+     * a bright crescent, and it shows faintly through the dial on the other side.
+     */
+    fun reflection(t: Int, color: Color) {
+        // It flashes white as the border closes, then cools while it slides out from behind.
+        val shown = t.track(25 to 0f, 26 to .9f, 30 to 1f, 40 to .8f)
+        if (shown <= 0f) return
+        val light = lerp(Color.White,Color(0xffa3b6ff),t.ramp(27,40))
+        translate(t.track(26 to -9f, 31 to -12f, 44 to -14.3f),t.track(26 to 2f, 44 to 5f)) {
+            // Only its sides catch the light, the right one less. The gauge's color shows in the left one and runs on below it.
+            fun sides(r: Float, width: Float, tint: Color, right: Float, below: Float = 0f) {
+                val off = tint.copy(0f)
+                val dim = tint.copy(tint.alpha*right)
+                val brush = Brush.sweepGradient(0f to dim, .08f to dim, .135f to off, .36f-below to off, .41f to tint, .58f to tint, .65f to off,
+                    .86f to off, .92f to dim, 1f to dim, center=origin)
+                // Stacked strokes blur it across without a layer for each gauge.
+                val steps = 5
+                for (i in 1..steps) drawCircle(brush,r,origin,style=Stroke(width*i/steps))
+            }
+            sides(54f,8f,color.copy(.13f*shown),0f,.12f)
+            sides(58f,5.5f,light.copy(.32f*shown),.45f)
+            sides(50f,5.5f,light.copy(.26f*shown),.45f)
+        }
+        ring(60.4f,aqua.copy(.7f*shown),1f,126f,46f)
+    }
+
     /** A gauge [t] frames after it leaves the sight. */
     fun gauge(score: String, t: Int) {
         if (t < -2) return
@@ -1342,13 +1369,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val calm = color == frost || values.color == null && mode == StudioMode.Warning && !alarmed
         val closed = t.ramp(30,31)
         drawCircle(Color.Black.copy(.5f*closed),56f,origin)
-        // Soft refraction rings show through the dial face as the opening arcs fade.
-        val settled = t.ramp(32,39)
-        if (settled > 0f) {
-            for ((x,a) in listOf(-9f to .13f, -5f to .07f)) translate(x,0f) { ring(55f,frost.copy(a*settled),7f,110f,140f) }
-            ring(41f,frost.copy(.05f*settled),9f,-70f,120f)
-            ring(45f,color.copy(.13f*settled),6f,-110f,200f)
-        }
+        reflection(t,color)
         val shown = t.track(-3 to 0f, -2 to .12f, -1 to .3f, 0 to .5f, 2 to .7f, 5 to 1f)
         // A solid wheel with long spikes, which hollows out from the center once the result is known.
         val inner = t.track(15 to 0f, 16 to 4f, 19 to 14f, 21 to 26f, 24 to 40f, 26 to 49f, 31 to 53f, 34 to 53.2f)
