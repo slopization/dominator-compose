@@ -1450,7 +1450,10 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             val fresh = t < 26 && (0..threshold.lastIndex).any { t == typedAt(it,threshold.length) }
             val wide = min(50f,16.7f*threshold.length)
             scale(1-.78f*shrink,Offset(44.1f,14.9f)) {
-                label(threshold,47f-wide,-10f,21f,frost.copy(if (fresh) .45f else 1-.2f*shrink),47f,300,FontFamily.SansSerif,typed=typed)
+                val tint = frost.copy(if (fresh) .45f else 1-.2f*shrink)
+                val pitch = wide/threshold.length
+                if (threshold.all { it in '0'..'9' }) numerals(threshold.take(typed),47f-wide+pitch/2,.5f,21f*min(1f,pitch/14.4f),pitch,tint)
+                else label(threshold,47f-wide,-10f,21f,tint,47f,500,FontFamily.SansSerif,typed=typed)
                 label("OVER",-25f,-18f,5f,frost.copy(t.track(28 to .8f, 30 to .5f, 32 to .4f)),-8f,300,FontFamily.SansSerif,typed=t.track(15 to 0f, 16 to 1f, 17 to 2f, 19 to 3f, 20 to 4f).toInt())
             }
         }
@@ -1480,7 +1483,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
     fun flash(value: String, t: Int, color: Color, calm: Boolean) {
         if (value.isEmpty() || value.isWord()) return
         val grade = !value.isNumber()
-        val whole = if (grade) extent(value,"A+",39.3f,80f,300,FontFamily.SansSerif)*2.31f else 170f
+        val whole = if (grade) extent(value,"A+",39.3f,80f,500,FontFamily.SansSerif)*2.31f else 181f
         val full = if (mode == StudioMode.Eliminator) .65f else .5f
         if (again) {
             // Its right edge runs out while it brightens. Warning's stays teal.
@@ -1533,22 +1536,21 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         // It is dim as long as it is large and colored.
         val dim = if (again || calm && t > 39) 1f else t.track(34 to 0f, 35 to .3f, 36 to .5f, 38 to .75f, 39 to 1f, 69 to 1f, 70 to .7f, 74 to .6f, 76 to .9f, 78 to 1f)
         val tint = if (calm) frost.copy(dim) else lerp(frost,lerp(color,Color.White,.2f),blink).copy(dim)
-        val span = if (grade) extent(value,"A+",39.3f,80f,300,sans) else 83.3f
-        val weight = if (mode == StudioMode.Eliminator || mode == StudioMode.Warning && !alarmed) 500 else 300
+        val span = if (grade) extent(value,"A+",39.3f,80f,500,sans) else 0f
         scale(size,Offset(-38f,5.8f)) {
-            if (!grade && value.contains('.')) {
+            if (grade) label(value,-35.3f,-7.4f,22f,tint,-35.3f+span,500,sans)
+            else if (value.contains('.')) {
                 val whole = value.substringBefore('.')
                 val part = value.substringAfter('.')
                 // Digits keep their pitch until the number outgrows the dial.
-                val pitch = min(16.6f,49.8f/whole.length)
-                val tail = min(12.3f,24.6f/part.length)
-                label(whole,11.2f-pitch*whole.length,-8.3f,22.2f*min(1f,pitch/12.4f),tint,11.2f,weight,sans)
-                drawCircle(tint,1.75f,Offset(15.4f,1.2f))
-                label(part,23.5f,-6f,17.4f*min(1f,tail/9.2f),tint,23.5f+tail*part.length,weight,sans)
-            } else if (grade) label(value,-35.3f,-7.4f,22f,tint,-35.3f+span,300,sans)
-            else {
-                val pitch = min(17f,78f/value.length)
-                label(value,43f-pitch*value.length,-8.3f,22.2f*min(1f,pitch/11.4f),tint,43f,weight,sans)
+                val pitch = min(17.8f,53.4f/whole.length)
+                val tail = min(11.8f,23.6f/part.length)
+                numerals(whole,20.3f-pitch*(whole.length-.5f),2.9f,min(24f,1.45f*pitch),pitch,tint)
+                drawRect(tint,Offset(23f,-1.3f),Size(4.2f,4.2f))
+                numerals(part,27.3f+tail/2,2.9f,min(15.6f,1.45f*tail),tail,tint)
+            } else {
+                val pitch = min(17.8f,78f/value.length)
+                numerals(value,43f-pitch*(value.length-.5f),2.9f,min(24f,1.45f*pitch),pitch,tint)
             }
         }
     }

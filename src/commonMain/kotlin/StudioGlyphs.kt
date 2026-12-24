@@ -3,6 +3,7 @@ package dev.dominator.hud
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.vector.PathParser
 
 // Squared HUD lettering on a 6.2 x 10 cell. Strokes are centerlines; ';' lifts the pen.
 private val letters = mapOf(
@@ -112,6 +113,36 @@ internal class Lettering(source: Map<Char, String>, private val cell: Float, pri
 internal val plain = Lettering(letters, 7.3f, 2.9f)
 internal val stencil = Lettering(stencils, 7.3f, 2.9f)
 internal val logotype = Lettering(wide, 11.5f, 4.5f)
+
+// The gauges' digits, drawn after the ones at 50:05 in "Sinners of the System" Case 1. Each stands in a cell 61 wide and 100 tall.
+// These are centerlines for a pen [PEN] wide, cut off at the cell's edges,
+private const val PEN = 18.3f
+private val penned = mapOf(
+    '0' to "M9.2,30.5 A21.3,21.3 0 0 1 51.8,30.5 V69.5 A21.3,21.3 0 0 1 9.2,69.5 Z",
+    '2' to "M9.2,29.5 A21.3,20.4 0 0 1 51.8,30.5 C51.8,36 50,40.6 46.4,44.8 L5,90.8 H61",
+    '3' to "M9.2,28.5 A20.8,19.3 0 0 1 30,9.2 A20.4,19.9 0 0 1 50.4,29 A17,19.9 0 0 1 33.4,48.9 H24.5 H31 A20.8,20.95 0 0 1 51.8,69.9 A21.3,20.95 0 0 1 9.2,70.8",
+    '5' to "M57,9.2 H12.6 V56 M15,48 C19,45.7 24,44.6 30.5,44.6 A21.3,21.3 0 0 1 51.8,65.9 V69.5 A21.3,21.3 0 0 1 9.2,70.5",
+    '6' to "M40,-2 L11.3,59 A21.3,22.2 0 1 0 30.5,46.4 C24,46.4 17.5,49.5 13,55.5",
+    '8' to "M30.5,9.2 A19.6,19.2 0 0 1 30.5,47.6 A19.6,19.2 0 0 1 30.5,9.2 Z M30.5,47.6 A21.3,21.6 0 0 1 30.5,90.8 A21.3,21.6 0 0 1 30.5,47.6 Z",
+    '9' to "M21,102 L49.7,41 A21.3,22.2 0 1 0 30.5,53.6 C37,53.6 43.5,50.5 48,44.5"
+).mapValues { PathParser().parsePathString(it.value).toPath() }
+// and these are whole shapes.
+private val solid = mapOf(
+    '1' to "M28,0 H48.5 V100 H30.2 V18.5 L9.5,34 V16 Z",
+    '4' to "M27.7,0 H48.6 L19.5,68.4 H35.3 V50 H53.8 V68.4 H64 V86.4 H53.8 V100 H35.3 V86.4 H-5.4 V70 Z",
+    '7' to "M0,0 H61 V17 L32.5,100 H12 L40,18.3 H0 Z"
+).mapValues { PathParser().parsePathString(it.value).toPath() }
+
+/** Draws the digits [s], [cap] tall and [pitch] apart, standing on [baseline]. [center] is the middle of the first one. */
+internal fun DrawScope.numerals(s: String, center: Float, baseline: Float, cap: Float, pitch: Float, color: Color) {
+    for ((i, c) in s.withIndex()) withTransform({
+        translate(center+i*pitch-.305f*cap,baseline-cap)
+        scale(cap/100,cap/100,Offset.Zero)
+    }) {
+        solid[c]?.let { drawPath(it,color) }
+        penned[c]?.let { clipRect(0f,0f,61f,100f) { drawPath(it,color,style=Stroke(PEN)) } }
+    }
+}
 
 // Dominator silhouettes, traced in the dial's on-screen orientation.
 internal val paralyzer = outline(

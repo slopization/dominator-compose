@@ -126,6 +126,21 @@ class StudioTest {
         }
     }
 
+    /** Every digit is drawn, and none looks like another. */
+    @Test
+    fun digitsDiffer() {
+        val pictures = mutableSetOf<Int>()
+        for (digit in 0..9) render(StudioMode.Paralyzer,listOf(BOOT_FRAMES+OPENING+150),1280,StudioValues("$digit",color = Color.Black)) { _, bytes ->
+            val image = ImageIO.read(bytes.inputStream())
+            // The last digit's cell, from the left edge of the gauge's reading.
+            val cell = image.getRGB(940,222,27,38,null,0,27)
+            assertTrue(cell.count { it and 255 > 200 } > 150,"$digit")
+            assertTrue(pictures.add(cell.contentHashCode()),"$digit")
+        }
+        render(StudioMode.Eliminator,listOf(55,150).map { BOOT_FRAMES+OPENING+it },2560,StudioValues("421.00","400")) { f, bytes -> File("build/studio-digits-421-${f-BOOT_FRAMES-OPENING}.png").writeBytes(bytes) }
+        for (reading in listOf("358.02","679.14")) render(StudioMode.Paralyzer,listOf(BOOT_FRAMES+OPENING+150),2560,StudioValues(reading,"100")) { _, bytes -> File("build/studio-digits-$reading.png").writeBytes(bytes) }
+    }
+
     /** The middle of the red mark, and of the sight around it. */
     private fun marked(bytes: ByteArray): Pair<Offset, Offset> {
         val image = ImageIO.read(bytes.inputStream())
