@@ -75,10 +75,17 @@ fun studioModeFor(coefficient: Double): StudioMode {
 
 /** The values for a single reading of [coefficient], in the mode chosen by [studioModeFor]. */
 fun studioValuesFor(coefficient: Double): StudioValues {
-    val values = studioModeFor(coefficient).values
+    val mode = studioModeFor(coefficient)
+    val values = mode.values
     // Rounding must not carry a reading over the next mode's threshold.
     val n = (coefficient*100+1e-6).toLong()
-    return values.copy(reading = if (n == 0L) "0" else decimal(n, 2), updates = emptyList())
+    // The brief OVER label shows the last hundred in Eliminator and the last ten in Warning.
+    val threshold = when (mode) {
+        StudioMode.Eliminator -> (n/10000*100).toString()
+        StudioMode.Warning -> (n/1000*10).toString()
+        else -> values.threshold
+    }
+    return values.copy(threshold = threshold, reading = if (n == 0L) "0" else decimal(n, 2), updates = emptyList())
 }
 
 private val number = Regex("""\d{1,9}(\.\d{1,4})?""")
@@ -96,17 +103,32 @@ internal fun decimal(n: Long, places: Int): String {
     return "${n/unit}.${(n%unit).toString().padStart(places,'0')}"
 }
 
-/** How far the count has come [t] frames after its gauge opens. It counts up once at its usual size, then the last part again, enlarged. */
-internal fun counted(t: Int) = (1-((if (t < 49) 48 else 56)-t)/11.26f).coerceIn(0f,1f)
+// In the 99.00 scan the tens digit rolls before the units appear.
+internal fun warningThreshold(threshold: String, t: Int): String {
+    if (t < 23) return ""
+    if (t >= 26) return threshold
+    val value = threshold.toInt()
+    return when (t) {
+        23 -> (value*2/50).toString()
+        24 -> (value*3/50).toString()
+        else -> (value*4/5).toString()
+    }
+}
 
-/** The number [s] when its count has come [share] of the way. It starts from 106.12, not quite halfway if the number is close to that, or almost 0 below 100. */
+// The digits step at the source cadence. Both passes end on a full reading, nine steps
+// after the first number and six steps after the enlarged number reappears.
+internal fun counted(t: Int): Float {
+    val frame = floor((t+.5) * 24000 / (1001 * STUDIO_FPS)).toInt()
+    return ((if (frame <= 38) frame-29 else frame-36)/9f).coerceIn(0f,1f)
+}
+
 internal fun counting(s: String, share: Float): String {
     if (share >= 1f) return s
     val places = places(s)
     val end = s.replace(".","").toLong()
     val unit = 10.0.pow(places)
     val from = if (end < 100*unit) min(.12*unit,end.toDouble()) else min(106.12*unit,.487*end)
-    return decimal((from+(end-from)*share).toLong(),places)
+    return decimal((from+(end-from)*share).roundToLong(),places)
 }
 
 /** A reading [share] of the way from one value to the next. The whole part and the decimals move separately. */

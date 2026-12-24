@@ -34,6 +34,8 @@ class StudioTest {
             assertEquals(mode, studioModeFor(coefficient))
             assertEquals(reading, studioValuesFor(coefficient).reading)
         }
+        assertEquals(listOf("90","100","400"),listOf(99.0,218.0,421.0).map { studioValuesFor(it).threshold })
+        assertEquals(listOf("", "3", "5", "72", "90"), (22..26).map { warningThreshold("90",it) })
         for (bad in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) assertFailsWith<IllegalArgumentException> { studioModeFor(bad) }
     }
 
@@ -120,8 +122,8 @@ class StudioTest {
             val age = f-BOOT_FRAMES-OPENING
             File("build/studio-reflection-$mode-$age.png").writeBytes(bytes)
             val image = ImageIO.read(bytes.inputStream())
-            // The gauge's center is 178 and -70 units from the middle, and its border is 58 wide.
-            val brightest = (-74..-68).maxOf { image.getRGB((640+(178+it)*1280/880f).toInt(),(360-65*1280/880f).toInt()) and 255 }
+            val reflection = if (mode == StudioMode.Zero) 104..110 else 135..140
+            val brightest = reflection.maxOf { image.getRGB((640+it*1280/880f).toInt(),(360-61*1280/880f).toInt()) and 255 }
             assertEquals(age > 0,brightest > 120,"$mode $age: $brightest")
         }
     }
@@ -163,8 +165,8 @@ class StudioTest {
         for (digit in 0..9) render(StudioMode.Paralyzer,listOf(BOOT_FRAMES+OPENING+150),1280,StudioValues("$digit",color = Color.Black)) { _, bytes ->
             val image = ImageIO.read(bytes.inputStream())
             // The last digit's cell, from the left edge of the gauge's reading.
-            val cell = image.getRGB(940,222,27,38,null,0,27)
-            assertTrue(cell.count { it and 255 > 200 } > 150,"$digit")
+            val cell = image.getRGB(963,238,22,32,null,0,22)
+            assertTrue(cell.count { it and 255 > 200 } > 100,"$digit")
             assertTrue(pictures.add(cell.contentHashCode()),"$digit")
         }
         render(StudioMode.Eliminator,listOf(55,150).map { BOOT_FRAMES+OPENING+it },2560,StudioValues("421.00","400")) { f, bytes -> File("build/studio-digits-421-${f-BOOT_FRAMES-OPENING}.png").writeBytes(bytes) }
@@ -175,7 +177,11 @@ class StudioTest {
     private fun marked(bytes: ByteArray): Pair<Offset, Offset> {
         val image = ImageIO.read(bytes.inputStream())
         fun middle(lit: (Int, Int, Int) -> Boolean): Offset {
-            val at = (280 until 440).flatMap { y -> (515 until 765).map { x -> x to y } }
+            // Sample the ends of both axes without including the gauge above the right arm.
+            val at = (248 until 472).flatMap { y ->
+                val range = if (abs(y-360) < 24) 465 until 815 else 590 until 690
+                range.map { x -> x to y }
+            }
                 .filter { (x, y) -> image.getRGB(x,y).let { lit(it shr 16 and 255,it shr 8 and 255,it and 255) } }
             return Offset((at.minOf { it.first }+at.maxOf { it.first })/2f,(at.minOf { it.second }+at.maxOf { it.second })/2f)
         }
@@ -190,7 +196,7 @@ class StudioTest {
             assertTrue((mark-sight).getDistance() <= 1.5f,"$mode $f: $mark in $sight")
             // An arc stands on either side of it, inside the dashes.
             val image = ImageIO.read(bytes.inputStream())
-            for (side in listOf(-1,1)) assertTrue((49..57).any { d ->
+            for (side in listOf(-1,1)) assertTrue((73..81).any { d ->
                 image.getRGB((sight.x+side*d).toInt(),sight.y.toInt()) and 255 > 120
             },"$mode $f: no arc on side $side")
         }
@@ -344,15 +350,31 @@ class StudioTest {
     }
 
     @Test
+    fun pausesPreserveBothCounts() {
+        val mode = StudioMode.Eliminator
+        for (holds in listOf(PAUSES.map { it.extra.first },PAUSES.map { it.extra.last })) {
+            val scan = Scan(mode,studioValuesFor(421.0),0,LONGEST_WAIT,holds = holds)
+            val frames = (0..scan.length).map { scan.clock(it)-mode.scan }
+            val digits = frames.filter { it in 35..56 }.map { (counted(it)*9).toInt() }
+            assertEquals((0..9)+(3..9),digits.filterIndexed { i, digit -> i == 0 || digits[i-1] != digit })
+            // The zoom starts before the dials turn, and the safety releases during the swap.
+            val zoom = frames.indexOf(78)
+            assertEquals((78..108).toList(),frames.subList(zoom,zoom+31))
+            assertEquals(zoom+15,frames.indexOf(mode.swap-mode.scan))
+            assertEquals(zoom+22,frames.indexOf(mode.unlock-mode.scan))
+        }
+    }
+
+    @Test
     fun numbersCountTwice() {
-        assertEquals(listOf("106.12", "118.63", "208.06", "218.00", "148.44", "218.00"), listOf(35, 38, 47, 48, 49, 56).map { counting("218.00", counted(it)) })
+        assertEquals(listOf("106.12", "118.55", "205.57", "218.00", "143.41", "218.00"), listOf(35, 38, 47, 48, 49, 56).map { counting("218.00", counted(it)) })
         assertEquals("0", counting("0", counted(40)))
         // Below 100 the count starts from almost nothing, as for the 99.00 at 24:42.
         assertEquals(listOf("0.12", "99.00"), listOf(35, 48).map { counting("99.00", counted(it)) })
         assertEquals("0.05", counting("0.05", counted(35)))
         // The film's 421.00 starts from the same number and climbs by about 35 a frame.
         val film = listOf(106.12, 141.11, 176.09, 211.08, 246.07, 281.05, 316.04, 351.03, 386.01, 421.00)
-        film.forEachIndexed { i, shown -> assertEquals(shown, counting("421.00", counted(Math.round((i+29)*1.2513).toInt())).toDouble(), 22.0) }
+        film.forEachIndexed { i, shown -> assertEquals(shown, counting("421.00", counted(Math.round((i+29)*1.2513).toInt())).toDouble(), .01) }
         assertEquals(listOf("43.58", "28.13"), listOf(3860, 3873).map { warningReading(StudioMode.Warning.values, it) })
         assertEquals("25.9", warningReading(StudioMode.Warning.values, 4184))
     }
