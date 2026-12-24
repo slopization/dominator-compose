@@ -1,5 +1,7 @@
 package dev.dominator.hud
 
+import kotlin.math.min
+import kotlin.math.max
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sin
@@ -72,6 +74,9 @@ internal val StudioMode.row get() = when (this) { StudioMode.Permission, StudioM
 /** The video's frame at which the list leaves ANALYSE for that entry. */
 internal val StudioMode.turn get() = scan+when (this) { StudioMode.Decomposer -> 111; StudioMode.Eliminator -> 93; StudioMode.Paralyzer, StudioMode.SG -> 84; else -> 55 }
 
+/** The video's frame at which the dials leave to trade places. */
+internal val StudioMode.swap get() = scan+when (this) { StudioMode.Decomposer -> 95; StudioMode.Eliminator -> 93; else -> 57 }
+
 internal fun Int.ramp(start: Int, end: Int) = ((this - start).toFloat() / (end - start)).coerceIn(0f, 1f)
 
 internal fun Int.ease(start: Int, end: Int): Float {
@@ -138,3 +143,26 @@ internal fun meter(time: Float) = .6f+.36f*sway(time*1.3f,4f)
 
 /** How far a gauge has flown from the sight to its resting place, [this] frames after it opens. It sets off just before. */
 internal fun Int.travel() = track(-3 to 0f, -2 to .03f, -1 to .11f, 0 to .31f, 1 to .47f, 2 to .6f, 3 to .74f, 4 to .9f, 5 to 1f)
+
+/** How far the dials have traded places, [this] frames after they leave. They set off at once and hardly slow down, as at 50:08 in the film. */
+internal fun Int.swapped() = track(0 to 0f, 1 to .1f, 2 to .2f, 4 to .37f, 6 to .52f, 8 to .63f, 10 to .74f, 12 to .85f, 14 to .95f, 15 to 1f)
+
+/** How far the dial in use has been pushed in, and the next one has come out, [this] frames after they leave. Most of it comes late in their way. */
+internal fun Int.pushed() = track(0 to 0f, 3 to .05f, 5 to .16f, 8 to .34f, 10 to .53f, 13 to .8f, 15 to 1f)
+
+/**
+ * How far dial [id] is pressed in at the HUD's frame [now]. The dials work like buttons: only the one in use stands out. It is pressed
+ * flat just before they trade places, and the next one pops out once it lands, as at 50:07 in the film.
+ */
+internal fun Scan.pressed(id: Int, now: Int): Float {
+    fun rest(active: Int) = if (id == active) 0f else 1f
+    if (settled) return rest(mode.dial)
+    val before = last?.pressed(id,now) ?: rest(0)
+    if ((last?.mode?.dial ?: 0) == mode.dial) return before
+    val moving = clock(now)-mode.swap
+    // A scan that takes over late still takes a moment to press it.
+    val pressing = max(before,min(moving.ramp(-15,-1),(now-since).ramp(0,5)))
+    if (id != mode.dial) return pressing
+    val landed = min(moving,now-since)
+    return pressing*if (mode == StudioMode.Decomposer) landed.track(13 to 1f, 19 to .63f, 31 to .32f, 40 to 0f) else 1-landed.ramp(15,30)
+}

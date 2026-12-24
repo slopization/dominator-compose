@@ -126,6 +126,36 @@ class StudioTest {
         }
     }
 
+    /** The dials keep moving for as long as the film's do, without a jump or a rest. */
+    @Test
+    fun dialsSwapSteadily() {
+        assertEquals(0f,0.swapped())
+        assertEquals(1f,15.swapped())
+        assertTrue((0..14).all { it.inc().swapped()-it.swapped() in .04f..(.13f) })
+    }
+
+    /** The dial in use stays in front for the first half of the swap, and both are in place once they stop. */
+    @Test
+    fun dialsPushInLate() {
+        assertEquals(0f,0.pushed())
+        assertEquals(1f,15.pushed())
+        assertTrue((1..14).all { it.pushed() < it.swapped() && it.pushed() < it.inc().pushed() })
+    }
+
+    /** Like buttons, the dial in use is pressed flat before a swap and only the next one pops out after it, whichever way they go. */
+    @Test
+    fun dialsPressLikeButtons() {
+        for (from in listOf(StudioMode.Paralyzer,StudioMode.Eliminator,StudioMode.Decomposer)) for (to in listOf(StudioMode.Paralyzer,StudioMode.Eliminator,StudioMode.Decomposer)) {
+            val scan = Scan(to,to.values,0,0,last = Scan(from,from.values,0,0,settled = true))
+            fun pressed(now: Int) = (0..2).map { scan.pressed(it,now) }
+            fun only(id: Int) = (0..2).map { if (it == id) 0f else 1f }
+            val leaves = (0..400).first { scan.clock(it) == to.swap }
+            assertEquals(only(from.dial),pressed(0))
+            assertEquals(if (from == to) only(to.dial) else listOf(1f,1f,1f),pressed(leaves),"$from to $to")
+            assertEquals(only(to.dial),pressed(leaves+60))
+        }
+    }
+
     /** Every digit is drawn, and none looks like another. */
     @Test
     fun digitsDiffer() {

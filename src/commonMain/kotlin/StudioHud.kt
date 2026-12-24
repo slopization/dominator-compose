@@ -294,13 +294,14 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
     fun clipRect(l: Float, t: Float, r: Float, b: Float, block: () -> Unit) = withTransform({ clipRect(l,t,r,b) }) { block() }
     fun clipPath(path: Path, block: () -> Unit) = withTransform({ clipPath(path) }) { block() }
 
-    /** Draws [block] through a layer covering only [area]; blurring the whole canvas is far too slow. */
-    fun soft(blur: Float, alpha: Float = 1f, area: Rect = view, block: () -> Unit) {
+    /** Draws [block] through a layer covering only [area]; blurring the whole canvas is far too slow. [upright] is the vertical blur. */
+    fun soft(blur: Float, alpha: Float = 1f, area: Rect = view, upright: Float = blur, block: () -> Unit) {
         if (alpha <= 0f) return
-        if (blur < .05f && alpha >= 1f || kit.used >= kit.layers.size) return block()
+        val sharp = max(blur,upright) < .05f
+        if (sharp && alpha >= 1f || kit.used >= kit.layers.size) return block()
         val layer = kit.layers[kit.used++]
         layer.alpha = alpha
-        layer.renderEffect = if (blur < .05f) null else BlurEffect(blur, blur, TileMode.Decal)
+        layer.renderEffect = if (sharp) null else BlurEffect(max(blur,.01f), max(upright,.01f), TileMode.Decal)
         layer.record(IntSize(ceil(area.width).toInt(),ceil(area.height).toInt())) {
             this@StudioPanel.translate(-area.left,-area.top) { block() }
         }
@@ -892,8 +893,8 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         drawRect(fill,Offset(-20.6f,top),Size(18f,88f-top),alpha=.95f)
     }
 
-    /** Where dial [id] is during [scan], its size, and how nearly it is the large one. It stays put until the new reading arrives. */
-    fun seat(id: Int, scan: Scan): Triple<Offset, Float, Float> {
+    /** Where dial [id] is during [scan] at the HUD's frame [now], its size, and how nearly it is the large one. It stays put until the new reading arrives. */
+    fun seat(id: Int, scan: Scan, now: Int): Triple<Offset, Float, Float> {
         fun seated(active: Int): Triple<Offset, Float, Float> {
             val slot = (id-active+3)%3
             val corner = Offset(shift.x,-shift.y)
@@ -902,20 +903,24 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         if (boot) return seated(0)
         val to = seated(scan.mode.dial)
         if (scan.settled) return to
-        val from = scan.last?.let { seat(id,it) } ?: seated(0)
-        val moved = if (scan.mode == StudioMode.Decomposer) arrival(scan,1538,13) else arrival(scan,scan.mode.scan+(if (scan.mode == StudioMode.Eliminator) 93 else 57),15)
+        val from = scan.last?.let { seat(id,it,now) } ?: seated(0)
+        val since = min(scan.clock(now)-scan.mode.swap,now-scan.since)
+        val moved = since.swapped()
+        // The dial in use is pushed in while the next one comes out.
+        val depth = since.pushed()
         // The dials orbit one another as they trade places.
         val half = androidx.compose.ui.geometry.lerp(from.first,to.first,.5f)-Offset(367f+shift.x,-98f-shift.y)
-        val bulge = 28f*sin(PI.toFloat()*moved)*min(1f,(to.first-from.first).getDistance()/40)
+        val bulge = 20f*sin(PI.toFloat()*moved)*min(1f,(to.first-from.first).getDistance()/40)
         return Triple(androidx.compose.ui.geometry.lerp(from.first,to.first,moved)+half*(bulge/half.getDistance().coerceAtLeast(1f)),
-            from.second+(to.second-from.second)*moved,from.third+(to.third-from.third)*moved)
+            from.second+(to.second-from.second)*depth,from.third+(to.third-from.third)*depth)
     }
 
     fun dials() {
         val home = Offset(356f+shift.x,-173f-shift.y)
-        for (id in if (f < 400) listOf(0,1,2) else listOf(1,2,0)) {
+        // The nearest dial, which is the largest, covers the others.
+        for (id in if (f < 400) listOf(0,1,2) else listOf(1,2,0).sortedBy { seat(it,scan,now).second }) {
             if (id != 0 && f < 393) continue
-            val (seat,size,large) = seat(id,scan)
+            val (seat,size,large) = seat(id,scan,now)
             // It tumbles open in the center, spinning down to upright, then swings out with the small ones in tow.
             val away = f.track(389 to 0f, 390 to .087f, 391 to .18f, 392 to .36f, 393 to .48f, 394 to .59f, 395 to .74f, 396 to .88f, 397 to .94f, 398 to .97f, 400 to 1f)
             val flat = f.track(373 to .38f, 374 to .47f, 375 to .54f, 376 to .6f, 377 to .68f, 378 to .75f, 380 to .86f, 382 to .93f, 385 to .98f, 388 to 1f)
@@ -925,13 +930,17 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
                 386 to 18f, 387 to 6f, 388 to 0f)
             val blur = max(.75f*(1-large),
                 f.track(388 to 0f, 392 to 1.2f, 399 to 0f))
+            // Trading places smears them along their way.
+            val rush = if (boot) origin else (seat-seat(id,scan,now-1).first)*.3f
+            val across = max(blur,abs(rush.x))
+            val upright = max(blur,abs(rush.y))
             val scale = size*grow
-            val reach = 92f*scale
+            val reach = 92f*scale+2*max(across,upright)
             val (x,y) = home*away+(seat-home)*(if (id == 0) 1f else f.ramp(391,397))
             // Its contents slide to their places only once it has landed.
-            val loose = if (f < 400) 1-away else if (id == 2 && mode == StudioMode.Decomposer && scan.last?.mode != mode) f.track(1551 to 1f, 1557 to .63f, 1569 to .32f, 1578 to 0f)*large else 0f
+            val loose = if (f >= 400) scan.pressed(id,now) else if (id == 0) 1-away else 1f
             val solid = if (id == 0) f.track(393 to 1f, 394 to .6f, 395 to .5f, 396 to .5f, 398 to 1f) else 1f
-            soft(blur,solid,Rect(x-reach,y-reach,x+reach,y+reach)) {
+            soft(across,solid,Rect(x-reach,y-reach,x+reach,y+reach),upright) {
                 translate(x,y) {
                     scale(scale,scale*flat,origin) { rotate(spin-12f*away,origin) { dial(id,large,loose) } }
                 }
@@ -939,38 +948,45 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
     }
 
+    /** Pressed in, a dial's face lies flat on its back. Otherwise it floats toward the lower left and its back shows at the upper right. */
     fun dial(id: Int, large: Float, loose: Float) {
+        val out = 1-loose
         scale(.97f,1.03f,origin) {
+            translate(9f*out,-4f*out) {
+                drawCircle(lerp(Color(0xff02090b),Color(0xff1a0604),turned).copy(.5f*out),79f,origin)
+                for (side in listOf(-50f,128f)) ticks(69f,150,3.4f,frost.copy(.9f),1f,side,94f,1.2f)
+            }
             drawCircle(lerp(Color(0xff02090b),Color(0xff1a0604),turned).copy(.9f),68f,origin)
             glow(Offset(-14f,12f),62f,ink.copy(.17f))
             ring(62f,ink.copy(.55f),.7f)
             ring(66f,frost.copy(.8f),.8f)
-            translate(-6f,0f) { ring(48f,fine,.5f,effect=PathEffect.dashPathEffect(floatArrayOf(.8f,.8f))) }
-            translate(-5f,0f) { ring(56f,fine,.5f,effect=PathEffect.dashPathEffect(floatArrayOf(.8f,.8f))) }
-            for (side in listOf(-50f,128f)) ticks(69f,150,3.4f,frost.copy(.9f),1f,side,94f,1.2f)
-            rotate(time*7.5f,origin) {
-                // Uneven bright segments. The white markers turn the same way, but faster.
+            translate(-10f*out,3f*out) { ring(48f,fine,.5f,effect=PathEffect.dashPathEffect(floatArrayOf(.8f,.8f))) }
+            translate(-5f*out,1.5f*out) { ring(56f,fine,.5f,effect=PathEffect.dashPathEffect(floatArrayOf(.8f,.8f))) }
+            translate(9f*out,-4f*out) {
+                rotate(time*18f,origin) {
+                    for (a in listOf(20f,150f,205f,310f)) ring(66f+4f*out,frost,4f,a,13f)
+                    for (a in listOf(80f,255f)) rotate(a,origin) { line(frost,60f,0f,66f,0f,width=2f) }
+                    ring(82f,fine,.6f,0f,50f)
+                    ring(82f,fine,.6f,170f,60f)
+                }
+            }
+            rotate(-time*16f,origin) {
+                // Uneven bright segments. The white markers behind them turn the other way.
                 for ((start,sweep) in listOf(0f to 30f, 33f to 12f, 52f to 16f, 80f to 34f, 117f to 8f, 138f to 22f, 163f to 10f, 190f to 38f, 231f to 9f, 254f to 18f, 290f to 30f, 323f to 12f)) {
                     ring(74.5f,ink.copy(.22f),10f,start-1,sweep+2)
                     ring(74.5f,ink,6f,start,sweep)
                 }
             }
-            rotate(time*13.2f,origin) {
-                for (a in listOf(20f,150f,205f,310f)) ring(66f,frost,4f,a,13f)
-                for (a in listOf(80f,255f)) rotate(a,origin) { line(frost,60f,0f,66f,0f,width=2f) }
-                ring(82f,fine,.6f,0f,50f)
-                ring(82f,fine,.6f,170f,60f)
-            }
         }
-        label("SAFETY",-11f+10f*loose,-39f,6.4f,centered=true)
+        label("SAFETY",-11f+10f*loose,-39f-4f*loose,6.4f,centered=true)
         // SG frees its third dial as well, a little later.
         val unlock = when {
             id == mode.dial -> mode.unlock
             mode == StudioMode.SG && id == 2 -> mode.unlock+40
             else -> Int.MAX_VALUE
         }
-        label(if (f >= unlock) "RELEASE" else "LOCK",-19f+19f*loose,-19.5f,10f,frost,centered=true)
-        brackets(-42f+19f*loose,-28f,4f+19f*loose,-11f,3f,fine)
+        label(if (f >= unlock) "RELEASE" else "LOCK",-19f+19f*loose,-19.5f-5f*loose,10f,frost,centered=true)
+        brackets(-42f+19f*loose,-28f-5f*loose,4f+19f*loose,-11f-5f*loose,3f,fine)
         translate(19f*loose,-10f*loose) { rotate(12f,origin) { scale(.2656f,origin) { translate(-324f,-187f) {
             val gun = listOf(paralyzer,eliminator,decomposer)[id]
             drawPath(gun,ink.copy(.45f-.36f*large),style=Fill)
@@ -985,12 +1001,10 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val freed = if (id == 0 && f >= unlock) f-unlock else -1
         val shown = if (freed >= 0) "PARALYZER" else name
         val half = shown.length*1.7f
-        if (freed in 0..11) {
-            val plate = freed.track(0 to 1.7f*name.length, 4 to half)+2f
-            drawRect(Color(0xff02090b).copy(1-freed.ramp(8,12)),Offset(middle-plate,46.5f-7f*loose),Size(2*plate,10.8f))
-        }
+        val plate = (if (freed >= 0) freed.track(0 to 1.7f*name.length, 4 to half) else half)+3f
+        drawRect(lerp(Color(0xff124352),Color(0xff4a1a14),turned).copy(.92f),Offset(middle-plate,46.5f-7f*loose),Size(2*plate,10.8f))
         label(shown,middle-half,51.9f-7f*loose,6f,ink.copy(.9f),middle+half,typed=if (freed < 0) shown.length else freed-4)
-        line(frost,-5f,61f,0f,57f,5f,61f,width=1.6f)
+        translate(-14f*out,0f) { line(frost,-5f,61f,0f,57f,5f,61f,width=1.6f) }
     }
 
     fun sights() {
