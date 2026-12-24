@@ -1,6 +1,8 @@
 # Dominator
 
-![The HUD in Eliminator mode, with a zoomed sight and a crime coefficient of 305.98](docs/hud.jpg)
+[![The HUD going from Paralyzer to Eliminator: it scans a new target, counts up to 305.98, and zooms in](docs/hud.gif)](docs/demo.mp4)
+
+[Watch the full demo](docs/demo.mp4) (1:53, no sound) to see the startup and all seven modes.
 
 An animated heads-up display modeled on the Dominator gun from the anime *Psycho-Pass*, written in Compose Multiplatform for desktop, Android, and iOS. It is drawn in code on a `Canvas`, with no video or image assets. This is an unofficial fan project.
 
@@ -69,6 +71,8 @@ StudioHud(
 )
 ```
 
+With only a coefficient, `Eliminator` shows the last hundred it reached as its threshold, and `Warning` the last ten: 400 for 450.2, and 80 for 87.5.
+
 The HUD fills whatever space you give it. The sight stays in the center, and the side panels follow the corners in wide, square, and tall layouts.
 
 Pass `startup = false` to skip the 18-second startup.
@@ -89,6 +93,10 @@ The mark starts following when the gauge opens and never leaves the sight. It go
 
 ## Modes
 
+![Eliminator, with a zoomed sight and a crime coefficient of 305.98](docs/hud.jpg)
+
+The other six, from left to right and top to bottom, are `Paralyzer`, `Decomposer`, `SG`, `Permission`, `Zero`, and `Warning`:
+
 ![The other six modes: Paralyzer, Decomposer, SG, Permission, Zero, and Warning](docs/modes.jpg)
 
 | Mode | What it shows | Chosen for coefficients |
@@ -99,7 +107,7 @@ The mark starts following when the gauge opens and never leaves the sight. It go
 | `SG` | Up to six targets at once | Only when you pass it |
 | `Permission` | "ERROR" and a "Need Permission" notice; the HUD turns red | Only when you pass it |
 | `Zero` | A reading of 0 in a white gauge | Below 40 |
-| `Warning` | A reading in a teal gauge; if it has `updates`, it is scanned again and the HUD turns red | From 40 to below 100 |
+| `Warning` | A reading in a teal gauge; if it has `updates`, as the mode's default values do, the gauge and then the HUD turn red and the target is scanned again | From 40 to below 100 |
 
 Every scan locks on and loads before its gauge opens, which takes at least 1.5 seconds. The loading time varies at random by up to another 1.5 seconds with each scan. The short pauses around the reading vary a little too, but the order and speed of everything between them stay the same.
 
@@ -121,6 +129,8 @@ Each mode comes with default values in `StudioMode.values`. Copy them and change
 | `formerOfficer` | The holder during startup, if different |
 
 ### Classic HUD
+
+![The classic HUD's two styles at a coefficient of 335.1: Flat on the left, Projected on the right](docs/classic.jpg)
 
 `DominatorHud` takes a `DominatorValues` and a `DominatorStyle`. The mode comes from the coefficient, except for the Decomposer, which `threat` turns on. Like `StudioHud`, it keeps running: a new reading starts another scan and dissolves from the current picture, while changing only `values` updates the HUD in place.
 
