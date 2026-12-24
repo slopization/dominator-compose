@@ -72,7 +72,8 @@ internal fun StudioFrame(modifier: Modifier, scan: () -> Scan, now: () -> Int) {
             scale(size.width/view.width, origin) {
                 clipRect(view.left,view.top,view.right,view.bottom) {
                     val kit = Kit(type, condensed, layers, field, view)
-                    dissolve(pictures(scan(),now()).map { (scan, boot, share) -> StudioPanel(this,scan,now(),kit,boot) to share },view) { it.scene() }
+                    dissolve(pictures(scan(),now()).map { (scan, boot, share) -> StudioPanel(this,scan,now(),kit,boot,successor(scan(),scan,now())) to share },view) { it.scene() }
+                    for ((scan, share) in locks(scan(),now())) StudioPanel(this,scan,now(),kit).lockOn(share)
                 }
             }
         }
@@ -86,6 +87,22 @@ internal fun pictures(scan: Scan, now: Int): List<Triple<Scan, Boolean, Float>> 
         // Only the startup came before the first scan. If there was none, the first scan simply appears.
         val own = if (at.last == null && !at.settled && at.since == BOOT_FRAMES) opened(at.age(now)) else 1f
         listOf(Triple(at,false,share*own),Triple(at,true,share*(1-own))).filter { it.third > 0f }
+    }
+}
+
+/** How long ago a new target took over from the scan [at], or 0 if nothing or only an update has. [newest] leads the chain. */
+private fun successor(newest: Scan, at: Scan, now: Int): Int =
+    generateSequence(newest) { it.last }.takeWhile { it !== at }.filter { it.change == null }.maxOfOrNull { it.age(now) } ?: 0
+
+/** The scans whose sights are still locking on, each with its strength. They don't wait for the dissolve, but fade as another scan takes over. */
+internal fun locks(scan: Scan, now: Int): List<Pair<Scan, Float>> = buildList {
+    if (now < BOOT_FRAMES) return@buildList
+    var left = 1f
+    var at: Scan? = scan
+    while (at != null && left > 0f) {
+        if (!at.settled && at.clock(now) < at.mode.scan) add(at to left)
+        left *= 1-opened(at.age(now))
+        at = at.last
     }
 }
 
@@ -181,8 +198,8 @@ private val filler = listOf(
     ""
 )
 
-/** The picture of one [scan] at the HUD's frame [now], or of the startup that precedes it, [boot]. */
-private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val kit: Kit, val boot: Boolean = false) : DrawScope by scope {
+/** The picture of one [scan] at the HUD's frame [now], or of the startup that precedes it, [boot]. The sight turned to a new target [left] frames ago. */
+private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val kit: Kit, val boot: Boolean = false, val left: Int = 0) : DrawScope by scope {
     val mode = if (boot) StudioMode.Paralyzer else scan.mode
     val values = scan.values
     // One-time events follow the scan's own clock, in frames of the video. Whatever never stops follows [now].
@@ -318,6 +335,9 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
 
         val focus = if (f in 238..328) f.track(238 to 0f, 247 to 1.3f, 319 to 1.3f, 326 to 0f) else 0f
         val bright = 1-.28f*focus
+        // Eliminator's zoom floods the rim with light.
+        val flood = if (mode == StudioMode.Eliminator) scanFrame.track(75 to 0f, 78 to .7f, 81 to .62f, 88 to .3f, 102 to 0f) else 0f
+        if (flood > 0f) drawRect(Brush.radialGradient(.3f to Color.Transparent,1f to cyan.copy(flood),center=origin,radius=500f),view.topLeft,view.size)
         if (shift.x <= 0f) surround(warm)
         // In a wide window each half follows its side. The cut lies beyond the top and bottom edges.
         else for (side in listOf(-1f,1f)) translate(side*shift.x,0f) {
@@ -590,13 +610,15 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
     }
 
-    /** The quick trigger list's position during [scan]. It stays on the last mode's entry until the new reading arrives. */
+    /** The quick trigger list's position during [scan]. It goes to ANALYSE once the last picture is gone, and on to the mode's entry after the reading. */
     fun row(scan: Scan): Float {
         if (boot) return 0f
         if (scan.settled) return scan.mode.row
         val from = scan.last?.let(::row) ?: 0f
-        val arrived = arrival(scan,scan.mode.turn,if (scan.mode == StudioMode.Decomposer) 18 else 14)
-        return from+(scan.mode.row-from)*arrived
+        val arrived = arrival(scan,scan.mode.turn,if (scan.mode == StudioMode.Decomposer) 18 else 5)
+        // An update has nothing new to analyse.
+        val analysing = if (scan.change == null) from+(-1-from)*(now-scan.since).ease(35,40) else from
+        return analysing+(scan.mode.row-analysing)*arrived
     }
 
     /** How far a move that starts at the [scan]'s frame [start] has come. It takes [length] frames even if the scan was joined later. */
@@ -607,10 +629,8 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val step = row(scan)
         val base = floor(step).toInt()
         val shift = step-base
-        // Only the label about to be picked blinks while the list moves.
-        val picked = mode.row.toInt()
-        val age = f-mode.turn
-        val flicker = if (!boot && abs(step-picked) > .02f && age in 0..12) 1-age.beat(4) else 1f
+        // The label in focus blinks off three times before the list moves, and so does the next one once it is there.
+        val flicker = if (!boot && mode.row >= 0f && f-mode.turn in listOf(-6,-4,-1,6,9,11)) .12f else 1f
         // The list has another layout around ANALYSE.
         val aside = (-step).coerceIn(0f,1f)
         val awake = now.ease(BOOT_FRAMES,BOOT_FRAMES+40)
@@ -630,7 +650,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
                 val (x,y,cap,blur) = List(4) { a[it]+(b[it]-a[it])*(at-at.toInt()) }
                 val name = names[(base+i+10)%5]
                 val word = name.length > 5
-                val alpha = min(1f,min(at,6-at))*(if (base+i == picked) flicker else 1f)
+                val alpha = min(1f,min(at,6-at))*(if (i == 0) flicker else 1f)
                 // Words keep one size; only the QT labels swell in focus.
                 val size = if (word) min(cap,16f) else cap+(min(cap,17f)-cap)*aside
                 // The ANALYSE menu sits further left than the QT one.
@@ -832,7 +852,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val to = seated(scan.mode.dial)
         if (scan.settled) return to
         val from = scan.last?.let { seat(id,it) } ?: seated(0)
-        val moved = if (scan.mode == StudioMode.Decomposer) arrival(scan,1538,13) else arrival(scan,scan.mode.turn+2,15)
+        val moved = if (scan.mode == StudioMode.Decomposer) arrival(scan,1538,13) else arrival(scan,scan.mode.scan+(if (scan.mode == StudioMode.Eliminator) 93 else 57),15)
         // The dials orbit one another as they trade places.
         val half = androidx.compose.ui.geometry.lerp(from.first,to.first,.5f)-Offset(367f+shift.x,-98f-shift.y)
         val bulge = 28f*sin(PI.toFloat()*moved)*min(1f,(to.first-from.first).getDistance()/40)
@@ -892,14 +912,13 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             }
         }
         label("SAFETY",-11f+10f*loose,-39f,6.4f,centered=true)
-        // LOCK blinks off three times before it gives way. SG frees its third dial as well, a little later.
+        // SG frees its third dial as well, a little later.
         val unlock = when {
             id == mode.dial -> mode.unlock
             mode == StudioMode.SG && id == 2 -> mode.unlock+40
             else -> Int.MAX_VALUE
         }
-        val blink = if (f in unlock-10 until unlock) 1-(f-unlock+10).beat(4) else 1f
-        label(if (f >= unlock) "RELEASE" else "LOCK",-19f+19f*loose,-19.5f,10f,frost.copy(blink),centered=true)
+        label(if (f >= unlock) "RELEASE" else "LOCK",-19f+19f*loose,-19.5f,10f,frost,centered=true)
         brackets(-42f+19f*loose,-28f,4f+19f*loose,-11f,3f,fine)
         translate(19f*loose,-10f*loose) { rotate(12f,origin) { scale(.2656f,origin) { translate(-324f,-187f) {
             val gun = listOf(paralyzer,eliminator,decomposer)[id]
@@ -910,44 +929,50 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             if (id == 2) for (y in listOf(216f,276f)) line(Color(0xffffc83a).takeIf { mode == StudioMode.Decomposer && turned > .5f } ?: ink,150f,y,230f,y-10,width=6f)
         } } } }
         val name = listOf("NON-LETHAL PARALYZER","ELIMINATOR","DECOMPOSER")[id]
-        val half = name.length*1.7f
         val middle = -25f+24f*loose
-        label(name,middle-half,51.9f-7f*loose,6f,ink.copy(.9f),middle+half)
+        // The released Paralyzer's name plate goes blank, narrows, and is typed again without NON-LETHAL.
+        val freed = if (id == 0 && f >= unlock) f-unlock else -1
+        val shown = if (freed >= 0) "PARALYZER" else name
+        val half = shown.length*1.7f
+        if (freed in 0..11) {
+            val plate = freed.track(0 to 1.7f*name.length, 4 to half)+2f
+            drawRect(Color(0xff02090b).copy(1-freed.ramp(8,12)),Offset(middle-plate,46.5f-7f*loose),Size(2*plate,10.8f))
+        }
+        label(shown,middle-half,51.9f-7f*loose,6f,ink.copy(.9f),middle+half,typed=if (freed < 0) shown.length else freed-4)
         line(frost,-5f,61f,0f,57f,5f,61f,width=1.6f)
     }
 
     fun sights() {
-        val drift = if (mode == StudioMode.SG) origin else wander
+        // SG's sights take the reticle's place once it has loaded.
+        val gone = if (mode == StudioMode.SG) scanFrame.ramp(-4,0) else 0f
+        val drift = if (gone == 1f) origin else wander
         val entrance = f.track(449 to 0f, 450 to .15f, 451 to .3f, 452 to .43f, 453 to .6f, 454 to .75f, 455 to .86f, 456 to .95f, 458 to 1f)
         val heavy = mode == StudioMode.Decomposer
         translate(drift.x,drift.y) {
-            // Eliminator and Decomposer replace the reticle by flying through it.
-            val cue = if (mode == StudioMode.Eliminator) f-1051 else if (heavy) f-1446 else -1
+            // Eliminator and Decomposer replace the reticle by flying through it. Eliminator's stays faintly behind the zoom at first.
+            val zooming = mode == StudioMode.Eliminator && scanFrame >= 78
+            val cue = if (mode == StudioMode.Eliminator) scanFrame-88 else if (heavy) f-1446 else -1
             val through = if (heavy) cue.track(0 to 1f, 1 to 1.08f, 2 to 1.55f, 3 to 2.3f, 4 to 3.1f, 5 to 4.3f, 6 to 5.7f, 7 to 7f, 8 to 8.5f, 9 to 10.4f, 10 to 12f, 11 to 14f, 12 to 17f)
-                else cue.track(0 to 1f, 2 to 1.12f, 3 to 1.25f, 4 to 1.47f, 5 to 1.73f, 6 to 2.03f, 7 to 2.43f, 8 to 2.93f, 9 to 3.5f, 10 to 4.2f, 11 to 5.05f, 12 to 6.03f, 13 to 7.2f, 14 to 8.7f, 15 to 10.4f, 17 to 15f)
-            if (mode != StudioMode.SG && cue < (if (heavy) 13 else 17)) {
+                else cue.track(0 to 1f, 2 to 1.5f, 4 to 2.4f, 6 to 3.8f, 8 to 5.6f, 10 to 8f, 13 to 13f)
+            if (gone < 1f && cue < 13) {
                 // Decomposer's rushes past dim and blurred.
                 val rush = if (heavy && cue > 0) min(6f,.7f*through) else 0f
+                val alpha = if (mode == StudioMode.Eliminator) scanFrame.track(77 to 1f, 86 to .4f, 94 to .25f, 101 to 0f) else if (cue > 0) .4f else 1-gone
                 soft(rush) { scale(entrance*through,origin) {
-                    reticle(if (heavy && cue > 0) .4f else 1-cue.ramp(11,17),if (cue > 0) through.pow(.18f) else 1f,cue <= 0)
+                    reticle(alpha,if (cue > 0) through.pow(.18f) else 1f,cue <= 0 && !zooming,if (heavy) null else hunt)
                     sweep()
                 } }
             }
-            if (cue in 1..28) {
-                val r = if (heavy) cue.track(0 to 11f, 4 to 25f, 6 to 41f, 8 to 62f, 10 to 87f, 12 to 113f, 14 to 135f, 17 to 152f)
-                    else cue.track(1 to 7f, 4 to 10f, 5 to 12f, 6 to 14f, 7 to 17f, 8 to 20.5f, 9 to 25f, 10 to 29f, 11 to 35f, 12 to 40.5f, 13 to 49f, 14 to 58f, 15 to 69f, 16 to 83f, 17 to 100f, 18 to 119f, 19 to 142f, 20 to 166f, 21 to 192f, 22 to 222f, 24 to 290f, 28 to 430f)
-                val alpha = if (heavy) 1-cue.ramp(9,17) else f.track(1062 to 1f, 1064 to .88f, 1066 to .73f, 1068 to .62f, 1070 to .51f, 1072 to .42f, 1073 to .34f, 1074 to .27f, 1075 to .18f, 1076 to .12f, 1077 to .07f, 1078 to .04f, 1079 to 0f)
-                if (heavy) for ((w,a) in listOf(.34f to .2f, .2f to .7f)) line(scarlet.copy(a*alpha),-r,0f,0f,-r,r,0f,0f,r,-r,0f,0f,-r,width=w*min(r,90f))
-                else if (alpha > 0f) soft(cue.track(11 to 0f, 22 to 7f)) { line(scarlet.copy(.8f*alpha),-r,0f,0f,-r,r,0f,0f,r,-r,0f,0f,-r,width=.28f*r) }
+            if (heavy && cue in 1..28) {
+                val r = cue.track(0 to 11f, 4 to 25f, 6 to 41f, 8 to 62f, 10 to 87f, 12 to 113f, 14 to 135f, 17 to 152f)
+                for ((w,a) in listOf(.34f to .2f, .2f to .7f)) line(scarlet.copy(a*(1-cue.ramp(9,17))),-r,0f,0f,-r,r,0f,0f,r,-r,0f,0f,-r,width=w*min(r,90f))
             }
-            if (mode == StudioMode.Eliminator && cue >= 2) {
+            if (zooming) {
                 // The arrows close in and become the zoomed sight's center mark.
-                crosshair(f.track(1053 to 107f, 1054 to 89f, 1055 to 78f, 1056 to 70f, 1057 to 63f, 1058 to 58f, 1059 to 53f, 1060 to 48f, 1061 to 44f, 1063 to 37f, 1065 to 31f, 1067 to 27f, 1069 to 23.5f, 1074 to 15f, 1080 to 10f),
-                    cue.track(2 to 12f, 3 to 11f, 4 to 8f, 6 to 5.5f, 9 to 4.5f, 16 to 3f, 29 to 1.6f),scarlet)
-            }
-            if (mode == StudioMode.Eliminator && cue >= 3) {
-                soft(f.track(1054 to 4f, 1066 to 0f),f.ramp(1053,1063)) { scale(f.track(1054 to 13f, 1056 to 9.5f, 1058 to 7f, 1060 to 5.6f, 1062 to 4.6f, 1063 to 4.15f, 1064 to 3.75f, 1066 to 3f, 1068 to 2.42f, 1070 to 1.95f, 1072 to 1.58f, 1074 to 1.26f, 1076 to 1.04f, 1078 to .89f,
-                    1080 to .81f, 1082 to .8f, 1085 to .85f, 1090 to .95f, 1095 to 1f),origin) { zoom() } }
+                crosshair(scanFrame.track(78 to 73f, 79 to 52f, 80 to 42f, 81 to 33f, 83 to 26f, 84 to 21f, 88 to 15f, 94 to 11f, 98 to 10f),
+                    scanFrame.track(78 to 11f, 80 to 7f, 83 to 5f, 90 to 3f, 104 to 1.6f),scarlet)
+                soft(scanFrame.track(78 to 2.5f, 82 to 0f),scanFrame.ramp(76,80)) { scale(scanFrame.track(78 to 5f, 79 to 4f, 80 to 3.4f, 81 to 2.9f, 83 to 2.46f, 84 to 2.06f, 85 to 1.78f, 86 to 1.6f, 88 to 1.45f, 89 to 1.25f,
+                    90 to .95f, 91 to .82f, 93 to .74f, 94 to .68f, 96 to .69f, 98 to .74f, 99 to .79f, 101 to .89f, 104 to .97f, 108 to 1f),origin) { zoom() } }
             }
             if (heavy && f >= 1447) for (a in listOf(0f,90f)) rotate(a,origin) { line(scarlet.copy(.7f),-12f,0f,12f,0f) }
             if (mode == StudioMode.SG) swarm()
@@ -961,47 +986,70 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         if (mode == StudioMode.SG) {
             val places = listOf(Offset(-210.5f,12.5f),Offset(-184.5f,-105.5f),Offset(-80.5f,-169.5f),Offset(91.5f,-182.5f),Offset(177.5f,-96f),Offset(204f,27f))
             val delays = listOf(0,4,2,4,6,3)
-            val rates = listOf(.0053f,.0116f,.0128f,.0083f,.0042f,.015f)
             scan.readings(now).forEachIndexed { i, reading ->
                 val age = scanFrame-delays[i]
                 val out = age.travel()
-                translate(places[i].x*out,places[i].y*out) { gauge(reading,age,rates[i]) }
+                translate(places[i].x*out,places[i].y*out) { flying(age) { gauge(reading,age) } }
             }
         } else {
             val travel = scanFrame.travel()
             val home = if (!heavy) Offset(178f,-70f) else Offset(183f+2.6f*sway(now/2f,6f),-19f+2f*sway(now/2f,7f))
-            val rate = when (mode) {
-                StudioMode.Eliminator -> .00603f
-                StudioMode.Warning -> .0372f
-                else -> .015f
-            }
-            translate(home.x*travel,home.y*travel) { gauge(scan.readings(now).firstOrNull().orEmpty(),scanFrame,rate) }
+            translate(home.x*travel,home.y*travel) { flying(scanFrame) { gauge(scan.readings(now).firstOrNull().orEmpty(),scanFrame) } }
         }
     }
 
-    /** The bright arc that runs around the reticle while a target is being read. */
+    /** How long the sight has been reading the target again. Negative if it isn't. */
+    val rereading = if (rescan == null) -1 else rescan+(if (scan.change != null && f < scan.change.at+LATER) scan.change.lead else LATER)
+
+    /** The bright arc that runs around the reticle while a target is being read again. */
     fun sweep() {
-        val age = when {
-            rescan != null -> rescan+(if (scan.change != null && f < scan.change.at+LATER) scan.change.lead else LATER)
-            boot -> -1
-            // A longer wait fills the arc more slowly.
-            else -> (scanFrame+42+wait).let { if (it < 35+wait) it*35f/(35+wait) else it-wait.toFloat() }
-        }.toFloat()
         // It grows from the bottom at a constant rate, turns white once complete, and fades.
-        if (age <= 0f || age > 40f) return
-        val reach = min(180f,age*5.14f)
-        ring(34.5f,lerp(teal,frost,age.toInt().ramp(35,38)).copy(1-age.toInt().ramp(38,41)),6.5f,90f-reach,reach)
+        if (rereading <= 0 || rereading > 40) return
+        arc(rereading*5.14f,rereading.ramp(35,38),1-rereading.ramp(38,41))
     }
 
-    fun reticle(alpha: Float, thin: Float, marked: Boolean) {
+    fun arc(reach: Float, white: Float, alpha: Float) = min(180f,reach).let { ring(34.5f,lerp(teal,frost,white).copy(alpha),6.5f,90f-it,it) }
+
+    /** The sight finds a new target and reads it: a diamond and four beams close in on the mark, then the arc fills. */
+    fun lockOn(share: Float) = translate(wander.x,wander.y) {
+        // A longer wait only slows the arc.
+        val t = scanFrame+wait
+        val size = t.track(-43 to 63f, -41 to 47f, -40 to 33f, -39 to 18f)
+        fun diamond(r: Float, color: Color, width: Float) = line(color,-r,0f,0f,-r,r,0f,0f,r,-r,0f,0f,-r,width=width)
+        if (t in -43..-39) diamond(size,cyan.copy(.85f*share),1.8f)
+        // The mark waits in teal and turns red through violet.
+        if (t in -43..-39) diamond(7f,(if (t < -39) cyan else violet).copy(share),3.4f)
+        if (t in -41..-37) {
+            val inner = t.track(-41 to 138f, -40 to 100f, -39 to 66f, -38 to 32f, -37 to 24f)
+            val outer = t.track(-41 to 480f, -40 to 330f, -39 to 230f, -38 to 87f, -37 to 60f)
+            repeat(4) { rotate(it*90f,origin) {
+                drawLine(cyan.copy(t.track(-39 to .9f, -37 to .4f)*share),Offset(outer,0f),Offset(inner,0f),t.track(-39 to 2f, -37 to .8f),pathEffect=PathEffect.dashPathEffect(floatArrayOf(34f,9f,14f,9f)))
+            } }
+        }
+        // A wide ring falls onto the reticle's own.
+        if (t in -43..-32) for (side in listOf(0f,180f))
+            ring(t.track(-38 to 101f, -36 to 66f, -35 to 56f, -34 to 48f, -32 to 41.5f),frost.copy(.7f*t.ramp(-44,-42)*share),1f,side-58f,116f)
+        val fade = scanFrame.track(-4 to 1f, -2 to .7f, -1 to .3f, 0 to 0f)*share
+        if (t >= -38) label("ANALYSE",-9f,54f,3.4f,cyan.copy(fade),9f,500)
+        if (t > -31) arc(180f*(t+31)/(23.5f+wait),scanFrame.ramp(-6,-4),fade)
+    }
+
+    /** The mark leaves the center to follow the target once the gauge is out. */
+    val hunt = Offset(15f*sway(now*1.7f,9f),12f*sway(now*1.5f,11f))*(scanFrame.ease(4,16)*(1-left.ease(0,3))*(if (mode == StudioMode.Eliminator) 1-scanFrame.ease(68,77) else 1f))
+
+    /** A sight whose mark follows its target, [at] some distance from the center, shows its rings only while it reads. Others have no [at]. */
+    fun reticle(alpha: Float, thin: Float, marked: Boolean, at: Offset?) {
         val white = frost.copy(alpha)
         val dim = frost.copy(.6f*alpha)
-        ring(30.4f,dim,.7f/thin)
-        ring(29.3f,white,1.3f/thin,90f,180f)
-        ring(27.6f,dim,.6f/thin,100f,60f)
-        for (side in listOf(0f,180f)) ring(41.5f,white,.9f/thin,side-36f,72f)
-        line(white,0f,-37.5f,0f,-30f,width=.9f/thin)
-        line(white,0f,37.5f,0f,30f,width=.9f/thin)
+        val rings = if (at == null) 1f else maxOf(1-scanFrame.ramp(-3,0),rereading.track(0 to 0f, 5 to 1f, 36 to 1f, 41 to 0f),left.ease(0,3))
+        if (rings > 0f) {
+            ring(30.4f,dim.copy(dim.alpha*rings),.7f/thin)
+            ring(29.3f,white.copy(alpha*rings),1.3f/thin,90f,180f)
+            ring(27.6f,dim.copy(dim.alpha*rings),.6f/thin,100f,60f)
+            for (side in listOf(0f,180f)) ring(41.5f,white.copy(alpha*rings),.9f/thin,side-36f,72f)
+            line(white.copy(alpha*rings),0f,-37.5f,0f,-30f,width=.9f/thin)
+            line(white.copy(alpha*rings),0f,37.5f,0f,30f,width=.9f/thin)
+        }
         mirror {
             line(white,17f,47.4f,9f,47.4f,width=1.4f/thin)
             line(white.copy(.8f*alpha),17.5f,47f,34.7f,28.7f,43.4f,28.7f,69.4f,4.4f,78f,4.4f,width=.75f/thin)
@@ -1014,8 +1062,10 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val cold = mode == StudioMode.Permission
         val mark = if (cold) teal else scarlet
         if (!marked) return
-        line(mark.copy(.25f),-7f,0f,0f,-7f,7f,0f,0f,7f,-7f,0f,0f,-7f,width=3.4f)
-        line(mark,-7f,0f,0f,-7f,7f,0f,0f,7f,-7f,0f,0f,-7f,width=1.3f)
+        translate(at?.x ?: 0f,at?.y ?: 0f) {
+            line(mark.copy(.25f*alpha),-7f,0f,0f,-7f,7f,0f,0f,7f,-7f,0f,0f,-7f,width=3.4f)
+            line(mark.copy(alpha),-7f,0f,0f,-7f,7f,0f,0f,7f,-7f,0f,0f,-7f,width=1.3f)
+        }
     }
 
     /** Four arrows pointing away from a solid core. [barbs] are the distances of their tips, and [tail] is where the shafts end. */
@@ -1032,22 +1082,25 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
 
     /** Eliminator's zoomed sight. */
     fun zoom() {
-        // The side brackets trail behind the rest of the sight.
-        val lag = f.track(1075 to 1.7f, 1077 to 1.6f, 1078 to 1.53f, 1079 to 1.45f, 1080 to 1.35f, 1081 to 1.25f, 1082 to 1.17f, 1084 to 1.1f, 1088 to 1.015f, 1091 to 1f)
+        // The side brackets and the white arcs keep their own pace: the arcs land first, and the brackets last.
+        val lag = scanFrame.track(83 to .76f, 85 to .87f, 88 to .96f, 90 to 1.26f, 94 to 1.62f, 98 to 1.33f, 101 to 1.12f, 104 to 1.03f, 108 to 1f)
+        val arcs = scanFrame.track(78 to .56f, 79 to .41f, 80 to .33f, 81 to .3f, 83 to .3f, 85 to .35f, 88 to .39f, 90 to .45f, 91 to .56f, 94 to .74f, 96 to .78f, 98 to .92f, 104 to .95f, 108 to 1f)
         for (side in listOf(0f,180f)) {
             ring(129f*lag,frost.copy(.12f),18f,side-41f,82f)
             ring(129f*lag,frost.copy(.4f),13f,side-40f,80f)
             ticks(92f,220,7f,frost.copy(.4f),.6f,side-55f,110f)
             ring(116f,teal.copy(.65f),.8f,side-46f,92f)
-            ring(94f,frost,9f,side+57.5f,65f)
+            scale(arcs,origin) { ring(94f,frost,9f,side+57.5f,65f) }
         }
-        // The upper and lower arms start crossed and slide apart along their diagonals.
-        val open = f.track(1067 to -39f, 1068 to -37f, 1070 to -29f, 1071 to -26f, 1072 to -24f, 1073 to -21f, 1074 to -17f, 1075 to -13f, 1076 to -8f, 1080 to 0f, 1084 to 7f, 1086 to 13f, 1088 to 19f, 1090 to 22.6f, 1094 to 23.6f)
+        // The upper and lower arms slide together along their diagonals, then apart.
+        val open = scanFrame.track(88 to 23.6f, 90 to 16f, 94 to 14f, 96 to 7f, 98 to 16f, 101 to 21f, 104 to 23.6f)
         val corner = 92f+(23.6f-open)/1.023f
+        // They almost meet in a point while the sight is smallest.
+        val tip = scanFrame.track(86 to 30f, 90 to 8f, 94 to 4f, 97 to 12f, 103 to 30f)
         mirror {
-            line(teal,30f,87f,corner,open,corner+23f,open,width=3f)
-            line(aqua.copy(.45f),26f,87f,corner-2f,open-2.6f,corner+23f,open-2.6f,width=.8f)
-            line(teal.copy(.7f),30f,94f,24f,98f,0f,98f,width=1.4f)
+            line(teal,tip,117f-tip,corner,open,corner+23f,open,width=3f)
+            line(aqua.copy(.45f),tip-4f,117f-tip,corner-2f,open-2.6f,corner+23f,open-2.6f,width=.8f)
+            line(teal.copy(.7f*((tip-4)/26f)),30f,94f,24f,98f,0f,98f,width=1.4f)
             line(frost.copy(.7f),53f,49f,31f,26f,width=.8f)
             line(frost.copy(.7f),100f,22f,77f,0f,width=.8f)
             line(fine,77f,0f,58f,20f,53f,20f)
@@ -1187,8 +1240,11 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
     }
 
-    /** A gauge [t] frames after it leaves the sight. [rate] is how fast it counts. */
-    fun gauge(score: String, t: Int, rate: Float) {
+    /** Blurs a gauge by its speed until it lands, [t] frames after it leaves the sight. */
+    fun flying(t: Int, block: () -> Unit) = soft(if (t < 5) t.track(-3 to 2f, 3 to 4f, 5 to 1f) else 0f,area=Rect(-90f,-90f,90f,90f),block=block)
+
+    /** A gauge [t] frames after it leaves the sight. */
+    fun gauge(score: String, t: Int) {
         if (t < -2) return
         val decompose = mode == StudioMode.Decomposer
         val color = values.color ?: when (mode) {
@@ -1197,7 +1253,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             StudioMode.Permission -> ink
             else -> scarlet
         }
-        val closed = t.ramp(20,28)
+        val closed = t.ramp(30,31)
         drawCircle(Color.Black.copy(.5f*closed),56f,origin)
         // Soft refraction rings show through the dial face as the opening arcs fade.
         val settled = t.ramp(32,39)
@@ -1206,46 +1262,45 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             ring(41f,frost.copy(.05f*settled),9f,-70f,120f)
             ring(45f,color.copy(.13f*settled),6f,-110f,200f)
         }
-        // It leaves faint and blurred by its own speed.
-        val shown = t.track(-3 to 0f, -2 to .12f, -1 to .3f, 0 to .5f, 1 to .7f, 2 to .85f, 4 to 1f)
-        val inner = t.track(2 to 0f, 8 to 14f, 14 to 26f, 16 to 31f, 18 to 35f, 20 to 39.5f, 22 to 44f, 24 to 47.5f, 26 to 50.5f, 28 to 52f, 31 to 53f, 34 to 53.2f)
-        val outer = t.track(-4 to 1f, -2 to 2f, 0 to 5f, 2 to 12f, 8 to 28f, 14 to 39f, 18 to 46f, 20 to 50f, 22 to 54f, 24 to 58.5f, 25 to 60f, 26 to 59.6f, 28 to 58.4f, 30 to 57f, 34 to 55.9f)
-        val rough = t.track(-2 to 1.5f, 0 to 4f, 2 to 9f, 8 to 12f, 14 to 5f, 20 to 3.4f, 25 to 3.2f, 28 to 2.4f, 34 to 2.2f)
-        // The bars start ragged at both ends. Once open, they share an outer radius and only reach inward.
-        val even = t.ramp(24,30)
+        val shown = t.track(-3 to 0f, -2 to .12f, -1 to .3f, 0 to .5f, 2 to .7f, 5 to 1f)
+        // A solid wheel with long spikes, which hollows out from the center once the result is known.
+        val inner = t.track(15 to 0f, 16 to 4f, 19 to 14f, 21 to 26f, 24 to 40f, 26 to 49f, 31 to 53f, 34 to 53.2f)
+        val outer = t.track(-4 to 1f, -2 to 5f, 0 to 12f, 4 to 28f, 5 to 36f, 8 to 41f, 12 to 45f, 16 to 47f, 22 to 50f, 25 to 55f, 26 to 57.5f, 30 to 57f, 34 to 55.9f)
+        val rough = t.track(-2 to 1.5f, 0 to 5f, 4 to 11f, 5 to 14f, 8 to 17f, 16 to 19f, 20 to 17f, 22 to 14f, 24 to 10f, 25 to 6f, 26 to 3.2f, 34 to 2.2f)
+        // Once open, the bars share an outer radius and only reach inward.
+        val even = t.ramp(24,28)
         val shortest = t.track(28 to 5f, 31 to 4f, 34 to 2f)
         val depth = t.track(28 to 3f, 34 to 3.4f, 60 to 3.9f)
         val pale = mode == StudioMode.Permission || mode == StudioMode.Zero
-        // The burst starts as a color wheel, listed clockwise from the right, and cools to one color.
+        // It holds every color until the result is known, listed clockwise from the right. Then it warms, and settles on the gauge's own.
+        val wheel = listOf(0xffd2dc3c, 0xffb4d23c, 0xff78c878, 0xff468cd2, 0xff7850d2, 0xffd22896, 0xffdc3c5a, 0xffe69646).map(::Color)
         val flare = when {
             mode == StudioMode.Permission -> listOf(0xffeedc62, 0xffd2ee8c, 0xffc4ece0, 0xff7c8ce6, 0xffb4a0ea, 0xffd8a0d0, 0xfff4c090, 0xfff2d074)
             pale -> listOf(0xffe8c850, 0xffdce270, 0xffc4b8b4, 0xff8468d8, 0xffb878c0, 0xffe07c8c, 0xfff49c78, 0xffecb058)
-            mode == StudioMode.Eliminator -> listOf(0xffe0803a, 0xffc86860, 0xffa05080, 0xff5a14b8, 0xff9a1ca0, 0xffb81c80, 0xffd81e60, 0xffe05048)
-            else -> listOf(0xffe08a10, 0xffe8a030, 0xff9c4468, 0xff7a1060, 0xff9a1450, 0xffc82030, 0xffee4323, 0xffec6018)
+            mode == StudioMode.Eliminator -> listOf(0xffd07896, 0xffa050c8, 0xff6e46e6, 0xff5a28dc, 0xff8c14d2, 0xffa014be, 0xffbe28a0, 0xffd05a8c)
+            else -> listOf(0xffe69632, 0xffe68c32, 0xffd25a3c, 0xffb42850, 0xffbe1e50, 0xffc81e46, 0xffdc2837, 0xffe66e2d)
         }.map(::Color)
-        val heat = if (mode == StudioMode.Eliminator) 1-t.ramp(0,9) else 0f
-        val cooled = when {
-            mode == StudioMode.Permission -> t.ramp(9,29)
-            pale -> t.ramp(22,32)
-            mode == StudioMode.Eliminator -> t.ramp(6,24)
-            else -> t.ramp(14,24)
-        }
+        val warmed = t.ramp(15,17)
+        val cooled = t.ramp(17,22)
         if (!decompose || t < 32) repeat(360) { i ->
             val angle = i*1f
             val turn = angle*PI.toFloat()/180
             // Each spike flickers in place; the ring itself does not turn.
             val noise = sin(turn*9)*.3f+sin(turn*23+1)*(.25f+.2f*sin(now*.21f+i*.7f))+sin(turn*61+1)*(.2f+.2f*sin(now*.33f+i*1.9f))+sin(turn*143)*.25f
             val clump = .5f+.22f*sin(turn*5+now*.11f)+.18f*sin(turn*11-now*.155f+1)+.1f*sin(turn*23+now*.24f)+.08f*sin(i*2.4f)
-            val start = lerp(around(flare,angle),Color(0xfff08a28),heat)
+            val start = lerp(around(wheel,angle),around(flare,angle),warmed)
+            // The longest spikes point up to the left, to the right, and down to the right.
+            val lobe = listOf(0f to 14f, 62f to 9f, 184f to 12f, 230f to 16f).maxOf { (at, wide) -> exp(-((angle-at+540).mod(360f)-180).pow(2)/(2*wide*wide)) }
+            val spike = noise*rough*(1-even)*(if (noise > 0f) .7f+.9f*lobe else 1f)
             rotate(angle,origin) {
                 drawLine(lerp(start,color,cooled).copy(if (decompose) 1-t.ramp(22,32) else shown),
                     Offset(max(0f,inner+(outer-shortest-depth*clump-inner)*even-noise*rough*(if (t < 28) .35f else 1f)*(1-.85f*even)),0f),
-                    Offset(min(64f,outer+noise*rough*(1-even)),0f),(.25f+outer*.011f)*(1-.25f*even))
+                    Offset(min(82f,outer+spike),0f),(.25f+outer*.011f)*(1-.25f*even))
             }
         }
         // Two arcs above and below grow in with the gauge and hold while the ring swells past them.
         val grown = t.travel()
-        val fade = shown*t.track(30 to 1f, 31 to .88f, 33 to .66f, 34 to .5f, 36 to .22f, 38 to 0f)
+        val fade = shown*t.track(24 to 1f, 26 to .5f, 28 to 0f)
         if (fade > 0f) scale(grown,origin) {
             for (a in listOf(-135f,45f)) ring(54f,frost.copy(fade),2.4f,a,90f)
             ring(54f,aqua.copy(.7f*fade),.8f,120f,60f)
@@ -1253,8 +1308,8 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
         flash(score,t,color)
         // The outer border fades in oversized, then closes onto the ring with its arrows.
-        val border = t.track(25 to 0f, 26 to .08f, 27 to .17f, 28 to .42f, 29 to .52f, 30 to .68f, 31 to .9f, 33 to 1f)
-        if (border > 0f) scale(t.track(25 to 1.22f, 26 to 1.19f, 27 to 1.17f, 28 to 1.135f, 30 to 1.08f, 31 to 1.052f, 32 to 1.034f, 33 to 1.017f, 34 to 1f),origin) {
+        val border = t.track(25 to 0f, 26 to .85f, 28 to 1f)
+        if (border > 0f) scale(t.track(25 to 1.2f, 26 to 1.16f, 28 to 1.11f, 29 to 1.06f, 30 to 1.02f, 31 to 1f),origin) {
             for (q in 0..3) ring(58f,frost.copy(border),1.2f,q*90f+7f,76f)
             ring(61.5f,frost.copy(.22f*border),.6f)
             for (a in listOf(0f,90f,180f,270f)) rotate(a,origin) {
@@ -1263,48 +1318,45 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
                 line(tint.copy(.6f*border),62f,-5.5f,58f,0f,62f,5.5f,width=.6f)
             }
         }
-        if (t < 20) return
+        if (t < 16) return
         // A plate behind the text dims whatever it covers.
-        val plate = t.ramp(19,24)
+        val plate = t.ramp(30,31)
         drawRoundRect(Color.Black.copy(.35f*plate),Offset(-43.4f,-32.8f),Size(95.4f,64.8f),CornerRadius(3f))
         brackets(-43.4f,-32.8f,52f,32f,4.5f,frost.copy(plate))
-        if (t < 24) return
         val mark = if (decompose) teal else if (mode == StudioMode.Permission) ink else aqua
         line(mark,-37.5f,-29f,-37.5f,-23.6f,width=2.1f)
         val title = if (decompose) "THREAT STATUS" else "CRIME COEFFICIENT"
-        label(title,-35.2f,-26.4f,3.9f,right=-35.2f+(if (decompose) 35f else 43.6f),font=FontFamily.SansSerif,typed=if (t < 28) 0 else title.length)
+        label(title,-35.2f,-26.4f,3.9f,right=-35.2f+(if (decompose) 35f else 43.6f),font=FontFamily.SansSerif)
         line(frost.copy(.18f),-40f,-4f,10f,-4f,width=.5f)
         line(frost.copy(.18f),-46f,1f,-15f,1f,width=.5f)
 
         val threshold = values.threshold.orEmpty()
         if (threshold.isNotEmpty()) {
-            if (t in 29..37) drawRect(teal.copy(.75f*(t-29).beat(4)),Offset(-5f,-22f),Size(50f,25f))
-            // Both wipe in from the left, then shrink together into the corner under the reading.
-            val shrink = t.track(38 to 0f, 39 to .04f, 40 to .12f, 41 to .24f, 42 to .35f, 43 to .5f, 44 to .67f, 45 to .8f, 46 to .88f, 47 to .95f, 48 to 1f)
-            val shown = t.ramp(23,30)
+            // OVER and the threshold are typed one after the other. Each digit makes the number flicker, and a box flares behind the last.
+            if (t in 26..28) drawRect(teal.copy(t.track(26 to .85f, 28 to .5f)),Offset(-5f,-22f),Size(50f,25f))
+            // Then they shrink together into the corner under the reading.
+            val shrink = t.track(29 to 0f, 30 to .32f, 31 to .7f, 32 to .96f, 34 to 1f)
+            val typed = (0..threshold.lastIndex).count { t >= typedAt(it,threshold.length) }
+            val fresh = t < 26 && (0..threshold.lastIndex).any { t == typedAt(it,threshold.length) }
             scale(1-.78f*shrink,Offset(44.1f,14.9f)) {
-                clipRect(-60f,-60f,-5f+52f*shown,60f) {
-                    label(threshold,-3f,-10f,21f,frost.copy(1-.2f*shrink),-3f+min(50f,16.7f*threshold.length),300,FontFamily.SansSerif)
-                }
-                clipRect(-60f,-60f,-25f+17.5f*shown,60f) {
-                    label("OVER",-25f,-18f,5f,frost.copy(t.track(38 to .8f, 41 to .5f, 43 to .4f)),-8f,300,FontFamily.SansSerif)
-                }
+                label(threshold,-3f,-10f,21f,frost.copy(if (fresh) .45f else 1-.2f*shrink),-3f+min(50f,16.7f*threshold.length),300,FontFamily.SansSerif,typed=typed)
+                label("OVER",-25f,-18f,5f,frost.copy(t.track(29 to .8f, 31 to .5f, 33 to .4f)),-8f,300,FontFamily.SansSerif,typed=t.track(15 to 0f, 16 to 1f, 17 to 2f, 19 to 3f, 20 to 4f).toInt())
             }
         }
-        // A word appears one frame before a number starts to fade in.
-        if (score.isNotEmpty() && (t in 44..45 || t == 43 && score.isWord())) reading(score,t,color,rate)
-        if (t < 46) return
-        // Permission's gauge runs a frame behind from here.
-        val late = if (mode == StudioMode.Permission) t-1 else t
-        if (late >= 48) line(mark,-37.5f,10.3f,-37.5f,15.7f,width=2.1f)
-        if (late >= 50) label("TARGET",-35.2f,13f,3.9f,right=-18.5f,font=FontFamily.SansSerif)
-        if (score.isNotEmpty()) reading(score,t,color,rate)
+        if (score.isNotEmpty() && t >= (if (score.isWord()) READING-1 else READING)) reading(score,t,color)
+        if (t < 48) return
+        line(mark,-37.5f,10.3f,-37.5f,15.7f,width=2.1f)
+        label("TARGET",-35.2f,13f,3.9f,right=-18.5f,font=FontFamily.SansSerif)
         val verdict = values.verdict
         val (sample,span) = if (decompose) "Eliminate Target" to 52.5f else "EXECUTION" to 35.8f
-        // It wipes in from the left.
-        val edge = (late-83)*(if (decompose) 7f else 4.7f)
-        if (edge > 0f) clipRect(-60f,15f,-38.6f+edge,31f) { fitted(verdict,sample,-38.6f,23f,5.2f,span,88f,weight=300,font=FontFamily.SansSerif) }
+        // It is typed while the number finishes, then flares.
+        val typed = ceil(verdict.length*t.ramp(54,59)).toInt()
+        if (verdict.isNotEmpty() && t in 60..62) drawRect(teal.copy(t.track(60 to .75f, 62 to .5f)),Offset(-40.2f,19f),Size(extent(verdict,sample,span,88f,300,FontFamily.SansSerif)+3.2f,8f))
+        fitted(verdict,sample,-38.6f,23f,5.2f,span,88f,weight=300,font=FontFamily.SansSerif,typed=typed)
     }
+
+    /** When digit [i] of a threshold [length] digits long appears. The last one always comes at the same time. */
+    fun typedAt(i: Int, length: Int) = if (length == 1) 25 else 20+5*i/(length-1)
 
     /** Clockwise interpolation between [colors] spaced evenly around the dial. */
     fun around(colors: List<Color>, degrees: Float): Color {
@@ -1313,53 +1365,58 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         return lerp(colors[i%colors.size],colors[(i+1)%colors.size],at-i)
     }
 
-    /** The box that flares behind a new reading. Its right edge runs out while it brightens. */
+    /** The box that flares behind a new reading. Teal first, then the gauge's color. */
     fun flash(value: String, t: Int, color: Color) {
         if (value.isEmpty() || value.isWord()) return
         val grade = !value.isNumber()
-        val late = if (grade && t >= 67) t-1 else t
-        val shown = if (again) rescan!!.track(-9 to 0f, -8 to .05f, -7 to .2f, -6 to .37f, -5 to .6f, -4 to .8f, -3 to .9f, -2 to 1f, 9 to 1f, 10 to .68f, 11 to .4f, 12 to .21f, 13 to .07f, 14 to 0f)
-            else late.track(51 to 0f, 52 to .05f, 53 to .2f, 54 to .37f, 55 to .59f, 56 to .77f, 57 to .86f, 58 to 1f, 69 to 1f, 70 to .68f, 71 to .42f, 72 to .2f, 73 to .08f, 74 to 0f)
-        if (shown <= 0f) return
-        val run = if (again) rescan!!+61 else t
-        val width = if (grade) extent(value,"A+",39.3f,80f,300,FontFamily.SansSerif)*run.track(55 to 1.73f, 57 to 1.96f, 60 to 2.14f, 65 to 2.31f)
-            else run.track(53 to 80f, 54 to 105f, 55 to 125f, 56 to 142f, 57 to 156f, 58 to 165f, 59 to 170f)
-        // Teal first, then the gauge's color. Warning's stays teal.
-        val turn = if (mode == StudioMode.Warning) 0f else run.track(55 to 0f, 56 to .1f, 58 to .7f, 59 to 1f)
+        val whole = if (grade) extent(value,"A+",39.3f,80f,300,FontFamily.SansSerif)*2.31f else 170f
         val full = if (mode == StudioMode.Eliminator) .65f else .5f
-        val fade = if (color == frost) run.track(59 to 1f, 69 to .78f) else 1f
-        drawRect(lerp(teal,color,turn).copy(full*shown*fade),Offset(-37.4f,-47.5f),Size(width,49.8f))
+        if (again) {
+            // Its right edge runs out while it brightens. Warning's stays teal.
+            val shown = rescan!!.track(-9 to 0f, -8 to .05f, -7 to .2f, -6 to .37f, -5 to .6f, -4 to .8f, -3 to .9f, -2 to 1f, 9 to 1f, 10 to .68f, 11 to .4f, 12 to .21f, 13 to .07f, 14 to 0f)
+            if (shown <= 0f) return
+            val run = rescan+61
+            val width = whole*run.track(53 to .47f, 54 to .62f, 55 to .735f, 56 to .835f, 57 to .918f, 58 to .97f, 59 to 1f)
+            val turn = if (mode == StudioMode.Warning) 0f else run.track(55 to 0f, 56 to .1f, 58 to .7f, 59 to 1f)
+            val fade = if (color == frost) run.track(59 to 1f, 69 to .78f) else 1f
+            drawRect(lerp(teal,color,turn).copy(full*shown*fade),Offset(-37.4f,-47.5f),Size(width,49.8f))
+            return
+        }
+        // A small one ends the first count.
+        if (t in 47..49) drawRect(aqua.copy(t.track(47 to .4f, 48 to .8f, 49 to .3f)),Offset(-39f,-21f),Size(whole/2,25f))
+        val wiped = t.track(55 to 0f, 56 to .1f, 58 to .58f, 59 to 1f)
+        if (t in 56..59) drawRect(aqua.copy(.8f),Offset(-37.4f,-47.5f),Size(whole*wiped,49.8f))
+        // The gauge's color takes over and turns pinker to the right.
+        if (t in 60..69) drawRect(Brush.horizontalGradient(listOf(color,lerp(color,Color(0xffd250dc),if (color == frost) 0f else .6f)),-37.4f,whole-37.4f),
+            Offset(-37.4f,-47.5f),Size(whole,49.8f),alpha=(full+.25f)*t.track(68 to 1f, 69 to .55f, 70 to 0f))
+        if (t in 60..73) brackets(-39.4f,-49.5f,whole-35.4f,4.3f,7f)
     }
 
-    fun reading(score: String, t: Int, color: Color, rate: Float) {
+    fun reading(score: String, t: Int, color: Color) {
         val sans = FontFamily.SansSerif
-        val value = if (score.isNumber()) counting(score,rate,58-t) else score
+        val value = if (score.isNumber()) counting(score,counted(t)) else score
         // Grades are set large like numbers. Longer words snap on, blink off three times, and stay.
         val grade = !value.isNumber() && !value.isWord()
         if (value.isWord()) {
-            val alpha = if (t in 44..55) (t-46).beat(4) else 1f
+            val alpha = if (t in 34..45) (t-36).beat(4) else 1f
             val span = extent(value,"ERROR",41.9f,80f,500,sans)
             val cap = 10.6f*min(1f,span/extent(value,"ERROR",41.9f,Float.MAX_VALUE,500,sans)/.75f)
             label(value,-34.4f,-12.9f,cap,Color(0xffd80c0c).copy(alpha),-34.4f+span,500,sans)
             label(value,-34.4f,-12.9f,cap,Color(0xffd80c0c).copy(.25f*alpha),-34.4f+span,900,sans)
             return
         }
-        // A grade runs a frame behind from its flash on.
-        val late = if (grade && t >= 66) t-1 else t
-        // The reading grows to double size, flashes, then drops into the dial and blinks three times.
-        val size = when {
-            again -> rescan!!.track(-10 to 1f, -9 to 1.18f, -8 to 1.4f, -7 to 1.61f, -6 to 1.76f, -5 to 1.88f, -4 to 1.95f, 18 to 1.95f, 19 to 1.8f, 20 to 1.65f, 21 to 1.46f, 22 to 1.23f, 23 to 1.09f, 24 to 1.02f, 25 to 1f)
-            t < 66 -> t.track(48 to 1f, 49 to 1.18f, 50 to 1.39f, 51 to 1.61f, 52 to 1.77f, 53 to 1.89f, 54 to 1.95f, 57 to 1.98f)
-            else -> late.track(76 to 1.98f, 77 to 1.86f, 78 to 1.68f, 79 to 1.5f, 80 to 1.31f, 81 to 1.13f, 82 to 1f)
-        }
+        // The reading doubles for its second count, flashes, then drops into the dial and blinks twice more.
+        val size = if (again) rescan!!.track(-10 to 1f, -9 to 1.18f, -8 to 1.4f, -7 to 1.61f, -6 to 1.76f, -5 to 1.88f, -4 to 1.95f, 18 to 1.95f, 19 to 1.8f, 20 to 1.65f, 21 to 1.46f, 22 to 1.23f, 23 to 1.09f, 24 to 1.02f, 25 to 1f)
+            else t.track(48 to 1f, 49 to 1.35f, 50 to 1.95f, 57 to 1.98f, 71 to 1.98f, 73 to 1.85f, 74 to 1.4f, 75 to 1f)
         val blink = when {
             again -> 0f
-            late in 66..72 -> 1-abs(late-69)/3f
-            late in 82..94 -> (late-82).beat(4)
+            t in 69..77 -> t.track(68 to 0f, 69 to .4f, 70 to 1f)
+            t == 79 || t == 81 -> 1f
             else -> 0f
         }
-        val tint = if (t < 50 && !again) frost.copy(t.ramp(43,47)) else if (color == frost) frost.copy(1-(if (late < 80) .85f else .45f)*blink)
-            else lerp(frost,color,blink)
+        // It is dim as long as it is large and colored.
+        val dim = if (again) 1f else t.track(34 to 0f, 35 to .3f, 36 to .5f, 38 to .75f, 39 to 1f, 69 to 1f, 70 to .7f, 74 to .6f, 76 to .9f, 78 to 1f)
+        val tint = if (color == frost) frost.copy(dim*(1-.45f*blink)) else lerp(frost,lerp(color,Color.White,.2f),blink).copy(dim)
         val span = if (grade) extent(value,"A+",39.3f,80f,300,sans) else 83.3f
         scale(size,Offset(-38f,5.8f)) {
             if (!grade && value.contains('.')) {

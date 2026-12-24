@@ -7,7 +7,7 @@ import androidx.compose.runtime.setValue
 import kotlin.math.max
 
 // The gauge prints its reading this many frames after it opens, and everything has come to rest by the second.
-private const val READING = 44
+internal const val READING = 35
 private const val RESTING = 270
 
 // How long the sight reads the target again before the reading changes, and how long the change then takes.
@@ -18,17 +18,21 @@ private const val CHANGE = 25
 internal data class Change(val from: List<String>, val at: Int, val lead: Int)
 
 /**
- * One scan of a target. It began at the HUD's frame [start] and loads for [wait] extra frames.
+ * One scan of a target. It began at the HUD's frame [start] and loads for [wait] extra frames. [holds] are the extra frames of its later pauses.
  *
  * [since] is when it appeared on screen. That is later than [start] if the scan was joined partway through.
  * [last] is the scan it takes over from, or null for the first one, which follows the startup.
  */
 internal data class Scan(
     val mode: StudioMode, val values: StudioValues, val start: Int, val wait: Int = 0,
-    val since: Int = start, override val last: Scan? = null, override val settled: Boolean = false, val change: Change? = null
+    val since: Int = start, override val last: Scan? = null, override val settled: Boolean = false, val change: Change? = null,
+    val holds: List<Int> = emptyList()
 ) : Chained<Scan> {
     /** The video's frame that this scan has reached at the HUD's frame [now]. */
-    fun clock(now: Int) = if (settled) Int.MAX_VALUE/2 else mode.scan-OPENING-wait+now-start
+    fun clock(now: Int) = if (settled) Int.MAX_VALUE/2 else mode.scan+filmFrame(now-start-OPENING-wait,holds)
+
+    /** How many frames longer than the film's this scan takes. */
+    val delay get() = wait+holds.sum()
 
     /** What every gauge reads at the HUD's frame [now]. */
     fun readings(now: Int): List<String> {
@@ -49,7 +53,7 @@ internal data class Scan(
     }
 
     /** How many frames this scan takes to show everything once. */
-    val length get() = max(sequenceLength(mode,values)+wait,if (change == null) 0 else change.at+CHANGE-mode.scan+OPENING+wait)
+    val length get() = max(sequenceLength(mode,values),if (change == null) 0 else change.at+CHANGE-mode.scan+OPENING)+delay
 
     override fun age(now: Int) = now-since
     override fun finished(now: Int) = now-start > length
@@ -64,7 +68,7 @@ internal data class Scan(
 internal class StudioPlay(val startup: Boolean, mode: StudioMode, values: StudioValues = mode.values) {
     var now by mutableIntStateOf(if (startup) 0 else AWAKE)
         private set
-    var scan by mutableStateOf(Scan(mode,values,if (startup) BOOT_FRAMES else AWAKE,randomWait()))
+    var scan by mutableStateOf(Scan(mode,values,if (startup) BOOT_FRAMES else AWAKE,randomWait(),holds = randomHolds()))
         private set
 
     val booting get() = now < BOOT_FRAMES
@@ -74,8 +78,13 @@ internal class StudioPlay(val startup: Boolean, mode: StudioMode, values: Studio
 
     /** Scans a new target, or the same one again. The last picture dissolves into it. */
     fun show(mode: StudioMode, values: StudioValues = mode.values) {
-        // The startup still has to finish. It leads into whichever target comes last.
-        scan = if (booting) Scan(mode,values,BOOT_FRAMES,randomWait()) else Scan(mode,values,now,randomWait(),last = scan.kept(now))
+        scan = when {
+            // The startup still has to finish. It leads into whichever target comes last.
+            booting -> Scan(mode,values,BOOT_FRAMES,randomWait(),holds = randomHolds())
+            // The sight has only just begun to lock on, so it goes on to the new target.
+            scan.last != null && scan.change == null && opened(scan.age(now)) == 0f -> scan.copy(mode = mode,values = values)
+            else -> Scan(mode,values,now,randomWait(),last = scan.kept(now),holds = randomHolds())
+        }
     }
 
     /**
@@ -94,9 +103,9 @@ internal class StudioPlay(val startup: Boolean, mode: StudioMode, values: Studio
         // Only the reticle shows that the sight reads again. The other sights would seem to ignore the update.
         val lead = if (seamless && mode in listOf(StudioMode.Eliminator,StudioMode.Decomposer,StudioMode.SG)) 12 else RESCAN
         val change = Change(scan.readings(now),mode.scan+RESTING+lead,lead)
-        val start = now-OPENING-scan.wait-RESTING
+        val start = now-OPENING-scan.delay-RESTING
         scan = if (seamless) scan.copy(values = values,start = start,change = change)
-            else Scan(mode,values,start,scan.wait,now,scan.kept(now),change = change)
+            else Scan(mode,values,start,scan.wait,now,scan.kept(now),change = change,holds = scan.holds)
     }
 
     /** Changes what the current scan reports. */
@@ -127,4 +136,4 @@ private const val AWAKE = BOOT_FRAMES+10*STUDIO_FPS
 
 /** How many frames it takes a mode to show everything once. */
 internal fun sequenceLength(mode: StudioMode, values: StudioValues) =
-    if (mode == StudioMode.Warning && values.updates.isNotEmpty()) updateFrame(values.updates.lastIndex)-mode.scan+OPENING+60 else 420
+    if (mode == StudioMode.Warning && values.updates.isNotEmpty()) updateFrame(values.updates.lastIndex)-mode.scan+OPENING+60 else 372

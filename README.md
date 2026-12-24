@@ -89,7 +89,7 @@ The HUD keeps running for as long as it's on screen. Changing the mode scans a n
 | `Zero` | A reading of 0 in a white gauge | Below 40 |
 | `Warning` | A reading that can be scanned again; the HUD turns red | From 40 to below 100 |
 
-Every mode loads before its gauge opens. The loading time varies at random by up to 1.5 seconds with each scan.
+Every scan locks on and loads before its gauge opens, which takes at least 1.5 seconds. The loading time varies at random by up to another 1.5 seconds with each scan. The short pauses around the reading vary a little too, but the order and speed of everything between them stay the same.
 
 ## Values
 
@@ -170,6 +170,6 @@ The desktop app and playground are in `src/desktopMain/kotlin`.
 
 ## Credits
 
-- The Studio HUD is based on [UI Studio's Dominator video](https://www.youtube.com/watch?v=BL_Xc48OuiQ). Its animations are measured from the video, but it runs continuously instead of following the video's sequence.
+- The Studio HUD is based on [UI Studio's Dominator video](https://www.youtube.com/watch?v=BL_Xc48OuiQ). Its animations are measured from the video, but it runs continuously instead of following the video's sequence. The timing and look of its scans, from the lock-on to the released safety, follow a scene in *Psycho-Pass: Sinners of the System* Case 1. The Eliminator's zoom follows a later scene in the same film.
 - The classic HUD's `Flat` style is redrawn from [hoge's recreation of the old design](https://www.youtube.com/watch?v=1Okj50Cgmys).
 - The fonts are Roboto Condensed and Saira Stencil One, both under the SIL Open Font License 1.1. The license texts are in [`licenses`](licenses).

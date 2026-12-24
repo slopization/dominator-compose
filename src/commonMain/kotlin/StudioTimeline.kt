@@ -9,22 +9,54 @@ import kotlin.random.Random
 internal const val STUDIO_FPS = 30
 internal const val BOOT_FRAMES = 18 * STUDIO_FPS
 
-// Every mode opens on the first one's schedule: the sight finishes loading, then the gauge leaves it.
-internal const val OPENING = 92
+// Every mode opens on the schedule of a scan in "Sinners of the System" Case 1, from 2:03 to 2:07: the sight locks on and loads,
+// then the gauge leaves it. Eliminator's zoom follows the one from 50:05. Measured at 23.976 fps and converted.
+internal const val OPENING = 44
 
-// A scan may take up to this many frames longer to load.
+// A scan may take up to this many frames longer to load than the film's, chosen at random.
 internal const val LONGEST_WAIT = 45
 
 /** How many extra frames one scan spends loading. */
 internal fun randomWait() = Random.nextInt(LONGEST_WAIT+1)
+
+/** A moment when little moves, in the film's frames after the gauge opens, and how many frames a scan may add to it. */
+internal class Pause(val from: Int, val to: Int, val extra: IntRange)
+
+// Only these vary from scan to scan. Whatever moves between them keeps the film's speed, so no scan plays out of order.
+internal val PAUSES = listOf(
+    // The color wheel spins before the result is known,
+    Pause(11,15,-2..8),
+    // the plate stays empty before the reading,
+    Pause(32,35,0..6),
+    // the enlarged reading is held,
+    Pause(61,68,-3..8),
+    // and it settles before the safety and the sight react.
+    Pause(75,77,0..5)
+)
+
+/** How many frames one scan adds to each of the [PAUSES]. */
+internal fun randomHolds() = PAUSES.map { it.extra.random() }
+
+/** The film's frame shown [age] frames after a gauge opens, when each of the [PAUSES] is longer by its share of [holds]. */
+internal fun filmFrame(age: Int, holds: List<Int>): Int {
+    var late = 0
+    for ((pause, extra) in PAUSES.zip(holds)) {
+        val into = age-late-pause.from
+        if (into <= 0) break
+        val length = pause.to-pause.from
+        if (into < length+extra) return pause.from+into*length/(length+extra)
+        late += extra
+    }
+    return age-late
+}
 
 /**
  * The video's chapters. [values] are the readings each one shows there.
  * [scan], when the gauge opens, and [unlock] are frames of the video.
  */
 enum class StudioMode(val values: StudioValues, internal val scan: Int, internal val unlock: Int) {
-    Paralyzer(StudioValues("102.98", "100"), 632, 710),
-    Eliminator(StudioValues("305.98", "300"), 1016, 1097),
+    Paralyzer(StudioValues("102.98", "100"), 632, 712),
+    Eliminator(StudioValues("305.98", "300"), 1016, 1116),
     Decomposer(StudioValues("A+", verdict = "Eliminate Target"), 1443, 1562),
     SG(StudioValues(threshold = "100", targets = listOf("249.62", "278.74", "284.78", "262.82", "296.98", "102.98")), 2042, 2122),
     Permission(StudioValues("ERROR"), 2459, Int.MAX_VALUE),
@@ -37,8 +69,8 @@ enum class StudioMode(val values: StudioValues, internal val scan: Int, internal
 internal val StudioMode.dial get() = when (this) { StudioMode.Eliminator -> 1; StudioMode.Decomposer -> 2; else -> 0 }
 internal val StudioMode.row get() = when (this) { StudioMode.Permission, StudioMode.Zero, StudioMode.Warning -> -1f; else -> dial.toFloat() }
 
-/** The video's frame at which the list starts to move there. Decomposer takes its time. */
-internal val StudioMode.turn get() = scan+(if (this == StudioMode.Decomposer) 111 else 55)
+/** The video's frame at which the list leaves ANALYSE for that entry. */
+internal val StudioMode.turn get() = scan+when (this) { StudioMode.Decomposer -> 111; StudioMode.Eliminator -> 93; StudioMode.Paralyzer, StudioMode.SG -> 84; else -> 55 }
 
 internal fun Int.ramp(start: Int, end: Int) = ((this - start).toFloat() / (end - start)).coerceIn(0f, 1f)
 
@@ -102,4 +134,4 @@ internal fun sway(time: Float, seed: Float) = .5f*sin(time/47+seed)+.3f*sin(time
 internal fun meter(time: Float) = .6f+.36f*sway(time*1.3f,4f)
 
 /** How far a gauge has flown from the sight to its resting place, [this] frames after it opens. It sets off just before. */
-internal fun Int.travel() = track(-3 to 0f, -2 to .1f, -1 to .21f, 0 to .35f, 1 to .49f, 2 to .645f, 3 to .78f, 4 to .89f, 5 to .965f, 6 to .99f, 7 to 1f)
+internal fun Int.travel() = track(-3 to 0f, -2 to .03f, -1 to .11f, 0 to .31f, 1 to .47f, 2 to .6f, 3 to .74f, 4 to .9f, 5 to 1f)

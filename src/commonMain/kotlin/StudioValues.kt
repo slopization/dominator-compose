@@ -96,20 +96,16 @@ internal fun decimal(n: Long, places: Int): String {
     return "${n/unit}.${(n%unit).toString().padStart(places,'0')}"
 }
 
-/**
- * The number [s] with [left] frames still to count. Its whole part climbs by the share [rate] each frame;
- * its decimals climb on their own from about .4.
- */
-internal fun counting(s: String, rate: Float, left: Int): String {
-    if (left <= 0) return s
-    val whole = (s.substringBefore('.').toLong()*(1-rate.toDouble()*left).coerceAtLeast(0.0)).roundToLong()
+/** How far the count has come [t] frames after its gauge opens. It counts up once at its usual size, then the last part again, enlarged. */
+internal fun counted(t: Int) = (1-((if (t < 49) 48 else 56)-t)/11.26f).coerceIn(0f,1f)
+
+/** The number [s] when its count has come [share] of the way. It starts from 106.12, or not quite halfway if the number is small. */
+internal fun counting(s: String, share: Float): String {
+    if (share >= 1f) return s
     val places = places(s)
-    if (places == 0) return "$whole"
-    val unit = 10.0.pow(places)
-    val end = s.substringAfter('.').toLong()/unit
-    val from = min(end,.373+.058*end)
-    val part = ((end+(from-end)*left/14)*unit).roundToLong().coerceIn(0,unit.toLong()-1)
-    return "$whole.${part.toString().padStart(places,'0')}"
+    val end = s.replace(".","").toLong()
+    val from = min(106.12*10.0.pow(places),.487*end)
+    return decimal((from+(end-from)*share).toLong(),places)
 }
 
 /** A reading [share] of the way from one value to the next. The whole part and the decimals move separately. */

@@ -107,11 +107,52 @@ class StudioTest {
         }
     }
 
+    /** The film's scan takes 35 frames at 23.976 fps from locking on to the gauge, and 38 more to finish its first count. */
+    @Test
+    fun scansKeepTheFilmsPace() {
+        fun frames(film: Int) = Math.round(film*STUDIO_FPS*1001/24000.0).toInt()
+        assertEquals(OPENING,frames(35))
+        val play = StudioPlay(false,StudioMode.Paralyzer)
+        play.step(700)
+        play.show(StudioMode.Paralyzer)
+        assertTrue(play.scan.wait in 0..LONGEST_WAIT)
+        assertEquals(listOf(play.scan),locks(play.scan,play.now).map { it.first })
+        // Only the loading takes longer.
+        play.step(OPENING+play.scan.wait)
+        assertEquals(StudioMode.Paralyzer.scan,play.scan.clock(play.now))
+        assertEquals(emptyList(),locks(play.scan,play.now))
+        assertEquals(1f,counted(frames(38)))
+        assertTrue(counted(frames(38)+1) < .7f)
+        assertEquals(1f,counted(frames(45)))
+        // Eliminator's list and dials move 74 frames after the gauge leaves, and its safety is off 6 frames later.
+        assertEquals(StudioMode.Eliminator.scan+frames(74),StudioMode.Eliminator.turn)
+        assertEquals(StudioMode.Eliminator.scan+frames(80),StudioMode.Eliminator.unlock)
+    }
+
+    /** Scans differ in their pauses, but each shows the film's beats in order, and none strays far from its pace. */
+    @Test
+    fun pausesVaryWithoutLosingTheOrder() {
+        assertEquals((-44..400).toList(),(-44..400).map { filmFrame(it,emptyList()) })
+        val extremes = listOf(PAUSES.map { it.extra.first },PAUSES.map { it.extra.last })
+        for (holds in extremes+List(500) { randomHolds() }) {
+            val shown = (-44..400).map { filmFrame(it,holds) }
+            // The clock never turns back, and skips frames only inside a pause.
+            for ((a,b) in shown.zipWithNext()) assertTrue(b >= a && (b-a <= 1 || PAUSES.any { a >= it.from && b <= it.to }),"$holds: $a to $b")
+            val moving = (-44..370).filter { f -> PAUSES.none { f in it.from..it.to } }
+            for (f in moving) assertEquals(1,shown.count { it == f },"$holds: $f")
+            assertEquals(400-holds.sum(),shown.last())
+            // The first count ends 1.5 to 2.1 seconds after the gauge opens, and the safety is off 2.5 to 3.6 seconds after.
+            assertTrue(shown.indexOf(48)-44 in 45..63,"$holds")
+            assertTrue(shown.indexOf(80)-44 in 75..108,"$holds")
+        }
+        assertTrue(List(50) { randomHolds() }.distinct().size > 20)
+    }
+
     /** The same schedule everywhere: the sight loads while the gauge's place stays empty, then the gauge opens. */
     @Test
     fun gaugesOpenTogetherAfterLoading() {
         for (mode in StudioMode.entries) if (mode != StudioMode.SG) for (wait in listOf(0,LONGEST_WAIT)) {
-            val at = listOf(49,70+wait/2,OPENING+wait-4,OPENING+wait+30)
+            val at = listOf(13,37+wait,OPENING+wait-4,OPENING+wait+30)
             val loaded = mutableListOf<Int>()
             val opened = mutableListOf<Int>()
             render(mode,at.map { BOOT_FRAMES+it },880,wait=wait) { f, bytes ->
@@ -120,7 +161,7 @@ class StudioTest {
                 loaded += lit(395,200,90,95)
                 // The gauge's left half, clear of the dials beside it.
                 opened += lit(560,125,60,105)
-                if (f == BOOT_FRAMES+70) File("build/studio-loading-$mode.png").writeBytes(bytes)
+                if (f == BOOT_FRAMES+37) File("build/studio-loading-$mode.png").writeBytes(bytes)
                 if (f == BOOT_FRAMES+OPENING+30) File("build/studio-opened-$mode.png").writeBytes(bytes)
             }
             assertTrue(loaded[1] > loaded[0]+200,"$mode+$wait loads: $loaded")
@@ -158,9 +199,12 @@ class StudioTest {
     }
 
     @Test
-    fun numbersCountInTwoParts() {
-        assertEquals(listOf("81.43", "84.51", "102.98"), listOf(14, 12, 0).map { counting("102.98", .015f, it) })
-        assertEquals("0", counting("0", .015f, 9))
+    fun numbersCountTwice() {
+        assertEquals(listOf("106.12", "118.63", "208.06", "218.00", "148.44", "218.00"), listOf(35, 38, 47, 48, 49, 56).map { counting("218.00", counted(it)) })
+        assertEquals("0", counting("0", counted(40)))
+        // The film's 421.00 starts from the same number and climbs by about 35 a frame.
+        val film = listOf(106.12, 141.11, 176.09, 211.08, 246.07, 281.05, 316.04, 351.03, 386.01, 421.00)
+        film.forEachIndexed { i, shown -> assertEquals(shown, counting("421.00", counted(Math.round((i+29)*1.2513).toInt())).toDouble(), 22.0) }
         assertEquals(listOf("43.58", "28.13"), listOf(3860, 3873).map { warningReading(StudioMode.Warning.values, it) })
         assertEquals("25.9", warningReading(StudioMode.Warning.values, 4184))
     }
@@ -207,12 +251,12 @@ class StudioTest {
             Triple(StudioMode.Warning,StudioMode.Warning,warning.copy(reading = "88.8"))
         )) {
             val play = StudioPlay(false,mode)
-            play.step(at+play.scan.wait)
+            play.step(at+play.scan.delay)
             val before = picture(play)
             play.update(next,values)
             val change = apart(before,picture(play))
             assertTrue(change < .05,"$mode to $next at $at jumps by $change")
-            play.step(OPENING+play.scan.wait+60)
+            play.step(OPENING+play.scan.delay+60)
             assertEquals(if (next == StudioMode.SG) values.targets else listOf(values.reading),play.scan.readings(play.now),"$mode to $next at $at")
         }
     }

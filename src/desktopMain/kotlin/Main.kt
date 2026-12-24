@@ -93,7 +93,7 @@ private fun launch(coefficient: Double?, startInPlayground: Boolean) = applicati
                 if (!paused) play.run {
                     // The compilation moves on once a mode has shown everything.
                     val scan = play.scan
-                    if (!custom && play.elapsed > sequenceLength(scan.mode, scan.values)+scan.wait) showNext()
+                    if (!custom && play.elapsed > sequenceLength(scan.mode, scan.values)+scan.delay) showNext()
                 }
             }
             StudioFrame(surface, { play.scan }) { play.now }
