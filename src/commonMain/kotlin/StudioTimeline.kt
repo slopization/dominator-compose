@@ -71,9 +71,6 @@ enum class StudioMode(val values: StudioValues, internal val scan: Int, internal
 internal val StudioMode.dial get() = when (this) { StudioMode.Eliminator -> 1; StudioMode.Decomposer -> 2; else -> 0 }
 internal val StudioMode.row get() = when (this) { StudioMode.Permission, StudioMode.Zero, StudioMode.Warning -> -1f; else -> dial.toFloat() }
 
-// The opening titles show the trigger list twice. It passes SEARCH and ANALYSE before QT-01.
-internal fun startupRow(frame: Int) = frame.track(163 to -3f, 166 to -2f, 169 to -2f, 170 to -1f, 171 to -1f, 173 to 0f)
-
 /** The video's frame at which the list leaves ANALYSE for that entry. */
 internal val StudioMode.turn get() = scan+when (this) { StudioMode.Decomposer -> 111; StudioMode.Eliminator -> 93; StudioMode.Paralyzer, StudioMode.SG -> 84; else -> 55 }
 

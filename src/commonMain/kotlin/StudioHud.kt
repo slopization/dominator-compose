@@ -397,26 +397,23 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             clipRect(min(0f,side*view.right),view.top,max(0f,side*view.right),view.bottom) { surround(warm) }
         }
         soft(focus,bright) { aperture() }
-        if (f in 68..112) {
-            val logo = f-6
+        if (f in 62..106) {
             // Grows fast and settles, then bursts past the viewer.
-            val zoom = logo.track(61 to 0f, 66 to .3f, 68 to .47f, 70 to .65f, 72 to .82f, 74 to .92f, 76 to .98f, 79 to 1.02f, 88 to 1.02f, 89 to 1.18f,
+            val zoom = f.track(61 to 0f, 66 to .3f, 68 to .47f, 70 to .65f, 72 to .82f, 74 to .92f, 76 to .98f, 79 to 1.02f, 88 to 1.02f, 89 to 1.18f,
                 90 to 1.62f, 91 to 2.42f, 92 to 3.6f, 93 to 4.9f, 94 to 6.9f, 95 to 9.5f, 96 to 12.3f, 97 to 16f, 98 to 21f, 100 to 33f, 102 to 50f)
-            soft(0f,logo.track(61 to 0f, 65 to .28f, 66 to .34f, 68 to .5f, 70 to .65f, 72 to .8f, 74 to .9f, 77 to 1f, 91 to 1f, 94 to .75f, 97 to .58f, 100 to .42f, 103 to .22f, 107 to 0f)) { scale(zoom,origin) { sibyl() } }
+            soft(0f,f.track(61 to 0f, 65 to .28f, 66 to .34f, 68 to .5f, 70 to .65f, 72 to .8f, 74 to .9f, 77 to 1f, 91 to 1f, 94 to .75f, 97 to .58f, 100 to .42f, 103 to .22f, 107 to 0f)) { scale(zoom,origin) { sibyl() } }
         }
-        if (f in 83..126) startupMarkers()
-        if (f in 108..330) wave((f-108)%19)
+        if (f in 91..330) wave((f-91)%30)
         if (f in 94..330) soft(focus*.4f,area=if (f < 180) view else Rect(-180f,-180f,180f,180f)) { activation() }
         if (f >= 166) {
             corner(-1,-1) { soft(focus,bright,Rect(-440f,-248f,-305f,-110f)) {
                 translate(-372.6f,-178.7f) { scale(f.track(166 to .05f, 167 to .1f, 168 to .17f, 169 to .26f, 170 to .35f, 171 to .44f, 172 to .54f, 173 to .63f, 174 to .71f, 175 to .79f, 176 to .86f, 177 to .91f, 178 to .95f, 179 to .98f, 180 to 1f),origin) { position() } }
             } }
+            if (f >= 168) corner(1,1) { translate(f.track(168 to 108f, 170 to 84f, 172 to 60f, 174 to 37f, 176 to 19f, 177 to 11f, 178 to 6f, 179 to 2f, 180 to 0f),
+                f.track(168 to -30f, 170 to -23f, 172 to -16f, 174 to -11f, 176 to -5f, 178 to -2f, 180 to 0f)) { menu() } }
         }
-        if (f >= 162) corner(1,1) { menu() }
         if (f >= 172) identity(focus)
-        if (f >= 106) corner(-1,1) {
-            translate(-401f+f.track(106 to -60f, 110 to -28f, 115 to -7f, 118 to 0f),0f) { sibyl() }
-        }
+        if (f >= 121) corner(-1,1) { translate(-401f+f.track(121 to -60f, 122 to -50f, 123 to -38f, 124 to -27f, 125 to -17f, 126 to -8f, 127 to -2f, 128 to 0f),0f) { sibyl() } }
         if (f in 240..325) corner(-1,1) { settings() }
         if (f >= 339) {
             val dock = f.track(369 to 0f, 370 to .08f, 371 to .2f, 372 to .34f, 373 to .47f, 374 to .61f, 375 to .76f, 376 to .88f, 377 to .96f, 379 to 1f)
@@ -502,23 +499,6 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
     }
 
-    // The three pointers outlast the opening triangle and turn around the seal.
-    fun startupMarkers() {
-        val light = frost.copy(f.ramp(83,89)*(1-f.ramp(122,126)))
-        val radius = f.track(83 to 178f, 90 to 108f, 99 to 101f, 110 to 129f, 119 to 141f, 126 to 155f)
-        if (f <= 106) {
-            val alpha = light.alpha*(1-f.ramp(100,106))
-            val r = f.track(83 to 181f, 90 to 101f, 94 to 76f, 100 to 118f, 106 to 220f)
-            line(frost.copy(alpha),0f,-r,.866f*r,.5f*r,-.866f*r,.5f*r,0f,-r,width=5f)
-            ring(128f,frost.copy(alpha),2f,-90f,f.ramp(83,94)*360f)
-            glow(origin,175f,cyan.copy(.55f*f.beat(16)*alpha))
-        }
-        val pointer = Path().apply { moveTo(0f,-12f); lineTo(12f,10f); lineTo(-12f,10f); close() }
-        repeat(3) { i ->
-            rotate(i*120f+f*5f,origin) { translate(0f,-radius) { drawPath(pointer,light) } }
-        }
-    }
-
     fun wave(age: Int) {
         // It crosses the whole window in the same time.
         val r = (1+age/22f*(max(1f,view.bottomRight.getDistance()/drawn.getDistance())-1))*age.track(0 to 10f, 3 to 106f, 5 to 178f, 7 to 239f, 9 to 293f, 11 to 339f, 14 to 397f, 16 to 429f, 18 to 457f, 22 to 506f)
@@ -586,9 +566,9 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val close = f.track(328 to 1f, 329 to .91f, 330 to .81f)
         soft(0f,fade) {
             scale(f.settle(95,108)*(1-.07f*f.settle(168,180)),origin) { seal() }
-            if (f >= 104) {
+            if (f >= 110) {
                 // Two fast openings, each easing to a stop. Full circles at first, they soon outgrow the gaps at top and bottom.
-                val r = close*f.track(104 to 27f, 105 to 40f, 106 to 58f, 107 to 70f, 108 to 82f, 109 to 88f, 110 to 93f, 112 to 100f, 114 to 104f, 116 to 107f, 120 to 111f, 132 to 113f, 157 to 115f,
+                val r = close*f.track(110 to 27f, 111 to 40f, 112 to 58f, 113 to 70f, 114 to 82f, 115 to 88f, 116 to 93f, 118 to 100f, 120 to 104f, 122 to 107f, 126 to 111f, 132 to 113f, 157 to 115f,
                     158 to 117f, 160 to 122f, 162 to 131f, 164 to 139f, 166 to 144f, 168 to 147f, 172 to 153f, 176 to 157f, 186 to 160f, 200 to 163f)
                 val expand = ((r-64)/44).coerceIn(0f,1f)
                 val widen = ((r-115)/48).coerceIn(0f,1f)
@@ -619,20 +599,19 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
         if (f > 174) return
         // One large block leads the rest in from the right.
-        if (f in 127..150) {
-            val block = 93+(f-127)*2
-            val from = block.track(92 to 450f, 94 to 391f, 96 to 340f, 98 to 296f, 100 to 262f, 102 to 231f, 104 to 206f, 106 to 183f, 110 to 148f, 114 to 122f, 118 to 99f,
+        if (f in 93..150) {
+            val from = f.track(92 to 450f, 94 to 391f, 96 to 340f, 98 to 296f, 100 to 262f, 102 to 231f, 104 to 206f, 106 to 183f, 110 to 148f, 114 to 122f, 118 to 99f,
                 124 to 64f, 130 to 42f, 150 to 20f)
-            val y = block.track(92 to -180f, 94 to -149f, 96 to -123f, 98 to -101f, 100 to -84f, 102 to -70f, 104 to -57f, 106 to -44f, 110 to -26f, 114 to -11f, 118 to -2f, 150 to 0f)
-            val x = from+max(0f,shift.x)*block.ramp(150,92)
-            val half = block.track(94 to 41f, 97 to 36f, 100 to 30f, 106 to 22f, 112 to 16f, 120 to 13f, 150 to 6f)
-            drawRect(Color(0xff8df3ee).copy(block.track(118 to 1f, 124 to .45f, 150 to 0f)),Offset(x-half,y-half),Size(2*half,2*half))
+            val y = f.track(92 to -180f, 94 to -149f, 96 to -123f, 98 to -101f, 100 to -84f, 102 to -70f, 104 to -57f, 106 to -44f, 110 to -26f, 114 to -11f, 118 to -2f, 150 to 0f)
+            val x = from+max(0f,shift.x)*f.ramp(150,92)
+            val half = f.track(94 to 41f, 97 to 36f, 100 to 30f, 106 to 22f, 112 to 16f, 120 to 13f, 150 to 6f)
+            drawRect(Color(0xff8df3ee).copy(f.track(118 to 1f, 124 to .45f, 150 to 0f)),Offset(x-half,y-half),Size(2*half,2*half))
         }
         field.squares.forEachIndexed { i, p ->
-            // The blocks stream in over the last half second of initialization.
+            // They stream in one after another, a few at first, and each takes about a second.
             val order = i/field.squares.size.toFloat()
-            val born = 126+(14*order.pow(.55f)).toInt()
-            val u = f.ramp(born,born+17-(6*order).toInt())
+            val born = 98+(40*order.pow(.37f)).toInt()
+            val u = f.ramp(born,born+26-(8*order).toInt())
             if (u > 0f && u < 1f) {
                 val at = (p-Offset(440f,247f))*(1.6f*(1-u))
                 val half = 5.5f+p.x%7f
@@ -640,10 +619,10 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
                 drawRect(Color(0xff8df3ee).copy(if (depth < 1f) .6f*depth else 1f),at-Offset(half,half),Size(2*half,2*half))
             }
         }
-        if (f >= 125) {
+        if (f >= 136) {
             val alpha = 1-f.ramp(167,174)
             val text = "INITIALIZING//"
-            val landed = if (f < 145) ((f-125)*3).coerceIn(0,12) else if (f < 149) 13 else 14
+            val landed = if (f < 151) (f-137).coerceIn(0,12) else if (f < 154) 13 else 14
             scale(1+.4f*(1-alpha),origin) {
                 label(text,-81f,0f,18f,frost.copy(alpha),73f,300,FontFamily.SansSerif,typed=landed)
                 // The next letter is still flying in from the right.
@@ -686,7 +665,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
 
     /** The quick trigger list's position during [scan]. It goes to ANALYSE once the last picture is gone, and on to the mode's entry after the reading. */
     fun row(scan: Scan): Float {
-        if (boot) return startupRow(f)
+        if (boot) return 0f
         if (scan.settled) return scan.mode.row
         val arrived = arrival(scan,scan.mode.turn,if (scan.mode == StudioMode.Decomposer) 18 else 5)
         // An update has nothing new to analyse.
@@ -703,11 +682,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val base = floor(step).toInt()
         val shift = step-base
         // The label in focus blinks off three times before the list moves, and so does the next one once it is there.
-        val flicker = when {
-            boot && f in 174..178 -> .05f
-            !boot && mode.row >= 0f && f-mode.turn in listOf(-6,-4,-1,6,9,11) -> .12f
-            else -> 1f
-        }
+        val flicker = if (!boot && mode.row >= 0f && f-mode.turn in listOf(-6,-4,-1,6,9,11)) .12f else 1f
         // The list has another layout around ANALYSE.
         val aside = (-step).coerceIn(0f,1f)
         val awake = now.ease(BOOT_FRAMES,BOOT_FRAMES+40)
@@ -720,15 +695,14 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         translate(400f,33f) { scale(grow,origin) { translate(-400f,-33f) {
             for (i in -2..3) {
                 // The modes are listed once; they do not come around again.
-                if (base+i > 2 || base+i < (if (boot && f < 174) -3 else -2)) continue
+                if (base+i !in -2..2) continue
                 val at = (3-i+shift).coerceIn(0f,6f)
                 val a = slots[at.toInt()]
                 val b = slots[min(6,at.toInt()+1)]
                 val (x,y,cap,blur) = List(4) { a[it]+(b[it]-a[it])*(at-at.toInt()) }
                 val name = names[(base+i+10)%5]
                 val word = name.length > 5
-                val arrival = if (boot) f.ramp(162,165) else 1f
-                val alpha = arrival*min(1f,min(at,6-at))*(if (i == 0) flicker else 1f)
+                val alpha = min(1f,min(at,6-at))*(if (i == 0) flicker else 1f)
                 // Words keep one size; only the QT labels swell in focus.
                 val size = if (word) min(cap,16f) else cap+(min(cap,17f)-cap)*aside
                 // The ANALYSE menu sits further left than the QT one.
@@ -1068,13 +1042,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
                 val r = cue.track(0 to 11f, 4 to 25f, 6 to 41f, 8 to 62f, 10 to 87f, 12 to 113f, 14 to 135f, 17 to 152f)
                 for ((w,a) in listOf(.34f to .2f, .2f to .7f)) line(scarlet.copy(a*(1-cue.ramp(9,17))),-r,0f,0f,-r,r,0f,0f,r,-r,0f,0f,-r,width=w*min(r,90f))
             }
-            if (zooming) {
-                // The arrows close in and become the zoomed sight's center mark.
-                crosshair(scanFrame.track(78 to 73f, 79 to 52f, 80 to 42f, 81 to 33f, 83 to 26f, 84 to 21f, 88 to 15f, 94 to 11f, 98 to 10f),
-                    scanFrame.track(78 to 11f, 80 to 7f, 83 to 5f, 90 to 3f, 104 to 1.6f),scarlet)
-                soft(scanFrame.track(78 to 2.5f, 82 to 0f)) { scale(scanFrame.track(78 to 5f, 79 to 4f, 80 to 3.4f, 81 to 2.9f, 83 to 2.46f, 84 to 2.06f, 85 to 1.78f, 86 to 1.6f, 88 to 1.45f, 89 to 1.25f,
-                    90 to .95f, 91 to .82f, 93 to .74f, 94 to .68f, 96 to .69f, 98 to .74f, 99 to .79f, 101 to .89f, 104 to .97f, 108 to 1f),origin) { zoom() } }
-            }
+            if (zooming) zoom()
             if (heavy && f >= 1447) for (a in listOf(0f,90f)) rotate(a,origin) { line(scarlet.copy(.7f),-12f,0f,12f,0f) }
             if (mode == StudioMode.SG) swarm()
         }
@@ -1199,12 +1167,15 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         drawPath(Path().apply { moveTo(-core,0f); lineTo(0f,-core); lineTo(core,0f); lineTo(0f,core); close() },tint)
     }
 
-    fun crosshair(reach: Float, core: Float, tint: Color) {
-        val size = max(.28f*reach,4f)
-        val tail = reach*reach.toInt().track(10 to 1.8f, 60 to 1.5f)
-        val width = reach.toInt().track(10 to 1.4f, 30 to 3f, 60 to 6f)
-        arrows(listOf(reach),size,tail,core,tint.copy(.23f),width*2)
-        arrows(listOf(reach),size,tail,core,tint,width)
+    fun crosshair() {
+        val reach = scanFrame.track(78 to 73f, 79 to 54f, 80 to 44f, 81 to 38f, 83 to 34f, 85 to 30f,
+            88 to 25f, 91 to 21f, 94 to 18f, 100 to 16f, 110 to 18f)
+        val core = scanFrame.track(78 to 11f, 80 to 7f, 83 to 5f, 90 to 3f, 100 to 2f, 110 to 2.6f)
+        val width = scanFrame.track(78 to 7f, 81 to 4f, 88 to 2.6f, 100 to 1.3f, 110 to 1.5f)
+        val tips = listOf(reach)
+        val tail = reach*1.46f
+        arrows(tips,reach*.29f,tail,core,scarlet.copy(.2f),width*2.4f)
+        arrows(tips,reach*.29f,tail,core,scarlet,width)
     }
 
     /** Light cracks outward from the sight just before Eliminator's zoom, and has left its center by the time that hits. */
@@ -1225,48 +1196,79 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
     }
 
-    /** Eliminator's zoomed sight. */
+    /** The bright arcs close first. The arms overshoot while the side brackets are still coming in. */
     fun zoom() {
-        // The side brackets and the white arcs keep their own pace: the arcs land first, and the brackets last.
-        val lag = scanFrame.track(83 to .76f, 85 to .87f, 88 to .96f, 90 to 1.26f, 94 to 1.62f, 98 to 1.33f, 101 to 1.12f, 104 to 1.03f, 108 to 1f)
-        val arcs = scanFrame.track(78 to .56f, 79 to .41f, 80 to .33f, 81 to .3f, 83 to .3f, 85 to .35f, 88 to .39f, 90 to .45f, 91 to .56f, 94 to .74f, 96 to .78f, 98 to .92f, 104 to .95f, 108 to 1f)
+        crosshair()
+        val arc = scanFrame.track(78 to 266f, 79 to 171f, 80 to 122f, 81 to 98f, 83 to 80f, 84 to 69f,
+            85 to 62f, 86 to 53f, 88 to 48f, 90 to 42f, 93 to 40f, 94 to 43f, 96 to 57f, 98 to 64f,
+            100 to 78f, 103 to 90f, 105 to 99f, 108 to 107f, 110 to 110f)
+        val width = scanFrame.track(78 to 18f, 79 to 11f, 81 to 6f, 86 to 3f, 93 to 2f, 100 to 3.5f, 110 to 5f)
+        val sideRadius = scanFrame.track(78 to 480f, 83 to 324f, 86 to 250f, 90 to 183f, 94 to 144f,
+            98 to 123f, 103 to 110f, 108 to 114f, 115 to 115f)
+        val tickRadius = scanFrame.track(78 to 380f, 81 to 246f, 85 to 180f, 88 to 138f, 90 to 121f,
+            94 to 95f, 100 to 88f, 110 to 90f)
         for (side in listOf(0f,180f)) {
-            ring(129f*lag,frost.copy(.05f),18f,side-41f,82f)
-            ring(129f*lag,frost.copy(.17f),13f,side-40f,80f)
-            ticks(92f,220,7f,frost.copy(.4f),.6f,side-55f,110f)
-            ring(116f,teal.copy(.65f),.8f,side-46f,92f)
-            scale(arcs,origin) {
-                val radius = scanFrame.track(98 to 94f, 104 to 104f, 108 to 110f)
-                ring(radius,frost.copy(.13f),15f,side+57.5f,65f)
-                ring(radius,frost.copy(.32f),9f,side+57.5f,65f)
-                ring(radius,frost,5f,side+57.5f,65f)
+            ring(sideRadius,frost.copy(.06f),16f,side-41f,82f)
+            ring(sideRadius,frost.copy(.15f),10f,side-40f,80f)
+            ring(sideRadius-5f,teal.copy(.7f),1f,side-44f,88f)
+            ticks(tickRadius,164,4.5f,frost.copy(.48f),.8f,side-81f,162f)
+            ticks(tickRadius,16,4.5f,cyan.copy(.65f),1f,side-68f,136f)
+            ring(tickRadius-5f,frost.copy(.8f),1.1f,side+45f,90f)
+            for (i in 1..5) ring(arc,frost.copy(.08f*i),width*(3.6f-.5f*i),side+53f,74f)
+            ring(arc,frost,width*.86f,side+53f,74f)
+        }
+        soft(scanFrame.track(78 to 2.5f, 82 to 0f)) { zoomArms() }
+    }
+
+    fun zoomArms() {
+        // Measure the elbows and the inner tips separately so the arms stay at 45 degrees.
+        val open = scanFrame.track(78 to 230f, 81 to 123f, 83 to 85f, 85 to 53f, 86 to 44f, 88 to 36f,
+            90 to 24f, 91 to 16f, 93 to 8f, 94 to 5f, 95 to 10f, 96 to 15f, 98 to 20f, 100 to 29f,
+            103 to 36f, 106 to 41f, 110 to 44f)
+        val corner = scanFrame.track(78 to 460f, 81 to 260f, 83 to 194f, 85 to 148f, 86 to 126f, 88 to 109f,
+            90 to 83f, 91 to 72f, 93 to 59f, 94 to 54f, 96 to 64f, 98 to 70f, 100 to 77f, 104 to 86f, 110 to 94f)
+        val tip = scanFrame.track(78 to 140f, 83 to 80f, 85 to 46f, 88 to 22f, 90 to 7f, 93 to 0f, 94 to -2f,
+            96 to 5f, 98 to 11f, 100 to 22f, 104 to 34f, 110 to 38f)
+        val height = corner+open-tip
+        val stroke = scanFrame.track(78 to 15f, 83 to 9f, 88 to 6f, 94 to 4.5f, 102 to 3.5f, 110 to 4f)
+        val end = corner+scanFrame.track(78 to 110f, 85 to 48f, 90 to 32f, 94 to 23f, 110 to 26f)
+        mirror {
+            line(cyan.copy(.2f),tip,height,corner,open,end,open,width=stroke*2)
+            line(cyan,tip,height,corner,open,end,open,width=stroke)
+            line(aqua.copy(.6f),tip,height-5f,corner-2f,open-3f,end,open-3f,width=.9f)
+            line(frost.copy(.85f),end+15f,open,end-8f,open,end-23f,open-15f,width=1f)
+            if (tip > 0f) line(frost.copy(.8f),tip,height,0f,height,width=1.5f)
+        }
+        // The range scale and fine guide lines come to rest independently of the arms.
+        val guides = scanFrame.track(78 to 4.8f, 81 to 2.6f, 85 to 1.8f, 88 to 1.5f, 90 to 1.28f,
+            94 to 1.12f, 100 to .98f, 106 to 1f)
+        scale(guides,origin) { zoomGuides() }
+        // The small dial rides the upper right arm through the rebound.
+        translate(corner-.36f*open,-open) {
+            scale(guides,origin) {
+                drawCircle(frost.copy(.68f),10.5f,origin,style=Stroke(1f))
+                drawCircle(frost.copy(.4f),9f,origin,style=Stroke(.6f))
+                rotate(-24f,origin) {
+                    for (i in -2..2) line(if (i == 0) scarlet else fine,-2f,i*2.6f,2f,i*2.6f,width=.8f)
+                }
             }
         }
-        // The upper and lower arms slide together along their diagonals, then apart.
-        val open = scanFrame.track(88 to 23.6f, 90 to 16f, 94 to 14f, 96 to 7f, 98 to 16f, 101 to 21f, 104 to 23.6f)
-        val corner = 92f+(23.6f-open)/1.023f
-        // They almost meet in a point while the sight is smallest.
-        val tip = scanFrame.track(86 to 30f, 90 to 8f, 94 to 4f, 97 to 12f, 103 to 30f)
+    }
+
+    fun zoomGuides() {
         mirror {
-            line(cyan.copy(.24f),tip,117f-tip,corner,open,corner+23f,open,width=8f)
-            line(cyan,tip,117f-tip,corner,open,corner+23f,open,width=3f)
-            line(aqua.copy(.45f),tip-4f,117f-tip,corner-2f,open-2.6f,corner+23f,open-2.6f,width=.8f)
-            line(teal.copy(.7f*((tip-4)/26f)),30f,94f,24f,98f,0f,98f,width=1.4f)
-            line(frost.copy(.7f),53f,49f,31f,26f,width=.8f)
-            line(frost.copy(.7f),100f,22f,77f,0f,width=.8f)
-            line(fine,77f,0f,58f,20f,53f,20f)
-            line(fine,112f,101f,90f,82f,82f,82f)
-            line(fine,82f,84f,82f,78f)
+            line(frost.copy(.7f),75f,0f,62f,13f,55f,13f,width=.9f)
+            line(frost.copy(.7f),113f,38f,75f,0f,width=.9f)
+            line(fine,61f,61f,49f,49f,38f,44f)
+            line(fine,115f,115f,95f,95f,width=1.2f)
+            line(fine,90f,80f,77f,80f,77f,73f)
         }
-        drawCircle(frost.copy(.6f),15f,Offset(60f,-36f),style=Stroke(.8f))
-        drawCircle(frost.copy(.35f),13f,Offset(60f,-36f),style=Stroke(.6f))
-        line(scarlet,58f,-38f,62f,-38f,62f,-34f,58f,-34f,58f,-38f,width=.7f)
-        line(fine,-157f,-83f,-163.7f,-83f,-163.7f,81f,-157f,81f)
-        repeat(24) { line(fine,-163.7f,-83f+it*7,if (it%4 == 0) -158f else -161f,-83f+it*7) }
-        label("ZOOM",-163f,-90f,4.6f,right=-147f)
-        line(teal,-153f,-3.5f,-156.5f,0f,-153f,3.5f,width=1.2f)
-        label("× 5",-149f,0f,5.6f,weight=500)
-        label("TARGET LOCK SYSTEM",83f,0f,4.4f,right=144f)
+        line(frost.copy(.65f),-127f,-78f,-135f,-78f,-135f,78f,-127f,78f)
+        for (i in -4..4) line(fine,-135f,i*15f,if (i%2 == 0) -131f else -133f,i*15f)
+        label("ZOOM",-135f,-84f,3.5f,right=-124f)
+        line(teal,-127f,-3.5f,-130f,0f,-127f,3.5f,width=1.2f)
+        label("×5",-125f,0f,5.6f,weight=500)
+        label("TARGET LOCK SYSTEM",84f,0f,3.4f,right=122f)
     }
 
     /** One of SG's small sights, drawn large. Its arms, [open] from the axis, slide [apart] as it reaches its target. */

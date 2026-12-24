@@ -368,6 +368,34 @@ class StudioTest {
     }
 
     @Test
+    fun eliminatorZoomClosesAndRebounds() {
+        val scan = Scan(StudioMode.Eliminator,studioValuesFor(421.0),BOOT_FRAMES)
+        val start = scan.start+OPENING
+        render(scan,listOf(78,94,110,145).map { start+it },1280) { now, bytes ->
+            val image = ImageIO.read(bytes.inputStream())
+            // Sample the left arrow and the lower half of the sight, clear of the gauge.
+            fun reach(width: Int, height: Int, lit: (Int,Int,Int) -> Boolean): Float {
+                var far = 0
+                for (x in -width..0) for (y in -12..height) {
+                    val c = image.getRGB(640+x,360+y)
+                    if (lit(c shr 16 and 255,c shr 8 and 255,c and 255)) far = maxOf(far,-x,y)
+                }
+                return far*880f/1280
+            }
+            val age = now-start
+            val arrow = reach(170,12) { r,g,b -> r > 150 && g < 90 && b < 90 }
+            assertEquals(if (age == 78) 107f else 26f,arrow,5f,"arrow at $age")
+            if (age != 78) {
+                // At closure, sample near the center to exclude the cyan scale ticks.
+                val arms = reach(if (age == 94) 20 else 75,175) { r,g,b -> r < 100 && g > 195 && b > 195 }
+                assertEquals(if (age == 94) 61f else 100f,arms,6f,"arms at $age")
+                val arc = reach(14,if (age == 94) 78 else 180) { r,g,b -> minOf(r,g,b) > 190 }
+                assertEquals(if (age == 94) 43f else 110f,arc,7f,"arc at $age")
+            }
+        }
+    }
+
+    @Test
     fun numbersCountTwice() {
         assertEquals(listOf("106.12", "118.55", "205.57", "218.00", "143.41", "218.00"), listOf(35, 38, 47, 48, 49, 56).map { counting("218.00", counted(it)) })
         assertEquals("0", counting("0", counted(40)))
@@ -511,12 +539,6 @@ class StudioTest {
         fresh.show(StudioMode.Warning)
         assertEquals(100,fresh.now)
         assertEquals(BOOT_FRAMES,fresh.scan.start)
-    }
-
-    @Test
-    fun startupCyclesThroughSearchAndAnalyse() {
-        assertEquals(listOf(-3f,-2f,-1f,0f,0f), listOf(163,166,170,173,190).map(::startupRow))
-        assertTrue((162..180).map(::startupRow).zipWithNext().all { (a,b) -> a <= b })
     }
 
     @Test
