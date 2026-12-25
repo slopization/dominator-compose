@@ -1049,7 +1049,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             }
         } else {
             val travel = scanFrame.travel()
-            val compact = mode == StudioMode.Paralyzer || mode == StudioMode.Eliminator || mode == StudioMode.Warning
+            val compact = mode == StudioMode.Paralyzer || mode == StudioMode.Eliminator || mode == StudioMode.Warning || mode == StudioMode.Zero
             val home = when {
                 heavy -> Offset(183f+2.6f*sway(now/2f,6f),-19f+2f*sway(now/2f,7f))
                 compact -> Offset(196f,-65f)
@@ -1411,6 +1411,59 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         ring(60.4f,aqua.copy(.7f*shown),1f,126f,46f)
     }
 
+    /**
+     * What surrounds a gauge while its reading is enlarged: a comb of bars that slides out to its left, and a thin arc far around
+     * it, which breaks into dashes that shrink to nothing. Measured from the scans at 2:06, 24:43 and 50:07 in the film.
+     * SG's gauges are too close together for it, and Decomposer's is too close to the sight.
+     */
+    fun halo(value: String, t: Int, color: Color, calm: Boolean) {
+        if (t !in 48..74 || value.isEmpty() || value.isWord() || mode == StudioMode.SG || mode == StudioMode.Decomposer) return
+        val shown = t.track(47 to 0f, 48 to .12f, 49 to .4f, 50 to .85f, 51 to 1f, 66 to .9f, 71 to .6f, 73 to .35f, 75 to 0f)
+        // Warnings shift in hue from the top of the comb to its bottom.
+        val (top,middle,bottom) = when {
+            values.color != null || color == frost -> listOf(color,color,lerp(color,Color.White,.25f))
+            calm -> lerp(teal,aqua,.4f).let { listOf(it,it,aqua) }
+            mode == StudioMode.Eliminator -> listOf(Color(0xff4a36e8),Color(0xffa02ce6),Color(0xfff028b4))
+            else -> listOf(Color(0xffe628c8),Color(0xfff02864),Color(0xffff8264))
+        }
+        val spine = t.track(48 to -56f, 49 to -58f, 50 to -65f, 51 to -66.7f, 60 to -67.2f, 73 to -71f)
+        val height = t.track(48 to .4f, 49 to .6f, 50 to .95f, 51 to 1f)
+        // Zero's is barely there.
+        val strength = shown*(if (mode == StudioMode.Zero) .45f else 1f)
+        val rows = 33
+        for (i in 0 until rows) {
+            // Together they fill the gap beside the dial, and only their tips flicker.
+            val reach = i.track(0 to 6f, 3 to 8.5f, 6 to 13.5f, 9 to 17.5f, 12 to 17f, 16 to 13f, 20 to 10.5f, 26 to 11f, 30 to 10f, 32 to 7f)
+            val length = reach*(.94f+.05f*sin(i*2.4f)+.05f*sin(now*.45f+i*1.9f))
+            val down = i/(rows-1f)
+            val tint = if (down < .4f) lerp(top,middle,down/.4f) else lerp(middle,bottom,(down-.4f)/.6f)
+            val y = (-61f+i*2.3f)*height
+            drawRect(tint.copy(.5f*strength),Offset(spine,y),Size(length,1.5f*height))
+            drawRect(tint.copy(.6f*strength),Offset(spine,y),Size(length*.88f,2.3f*height))
+        }
+        // The arc isn't centered on the gauge. Both its ends have a notch and fade out beyond it.
+        val center = Offset(37.5f,12.5f)
+        val bounds = Rect(center,134f)
+        val path = Path().apply {
+            arcTo(bounds,163f,11.6f,true)
+            lineTo(-89f,16.6f)
+            arcTo(bounds,182.6f,84.6f,false)
+            lineTo(40.5f,-111f)
+            lineTo(50f,-121f)
+        }
+        val light = (if (calm) lerp(color,Color.White,.65f) else color).let { it.copy(.85f*shown) }
+        val off = light.copy(0f)
+        val brush = Brush.sweepGradient(0f to off, .453f to off, .485f to light, .69f to light, .77f to off, 1f to off, center=center)
+        val dash = 9f*t.track(51 to 1f, 53 to .93f, 57 to .8f, 60 to .62f, 65 to .45f, 68 to .32f, 71 to .15f, 74 to .06f)
+        // It bursts out of the dial as a blur.
+        soft(t.track(48 to 5f, 49 to 4f, 50 to .6f, 51 to 0f),area=Rect(-115f,-135f,65f,60f)) {
+            scale(t.track(48 to .6f, 49 to .75f, 50 to .96f, 51 to 1f),origin) {
+                drawPath(path,brush,style=Stroke(t.track(48 to 5f, 49 to 4f, 50 to 1.2f, 51 to 1f),
+                    pathEffect=if (t <= 51) null else PathEffect.dashPathEffect(floatArrayOf(dash,9f-dash))))
+            }
+        }
+    }
+
     /** A gauge [t] frames after it leaves the sight. */
     fun gauge(score: String, t: Int) {
         if (t < -2) return
@@ -1427,6 +1480,7 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         val closed = t.ramp(30,31)
         drawCircle(Color.Black.copy(.5f*closed),56f,origin)
         reflection(t,color)
+        halo(score,t,color,calm)
         val shown = t.track(-3 to 0f, -2 to .12f, -1 to .3f, 0 to .5f, 2 to .7f, 5 to 1f)
         // A solid wheel with long spikes, which hollows out from the center once the result is known.
         val inner = t.track(15 to 0f, 16 to 4f, 19 to 14f, 21 to 26f, 24 to 40f, 26 to 49f, 31 to 53f, 34 to 53.2f)
@@ -1473,7 +1527,11 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             ring(54f,aqua.copy(.7f*fade),.8f,120f,60f)
             ring(53f,frost.copy(.12f*fade),.6f)
         }
-        flash(score,t,color,calm)
+        // A plate behind the text dims whatever it covers, except the box that flares in a first scan.
+        val plate = t.ramp(30,31)
+        if (again) flash(score,t,color,calm)
+        drawRoundRect(Color.Black.copy(.35f*plate),Offset(-43.4f,-32.8f),Size(95.4f,64.8f),CornerRadius(3f))
+        if (!again) flash(score,t,color,calm)
         // The outer border fades in oversized, then closes onto the ring with its arrows.
         val border = t.track(25 to 0f, 26 to .85f, 28 to 1f)
         if (border > 0f) scale(t.track(25 to 1.2f, 26 to 1.16f, 28 to 1.11f, 29 to 1.06f, 30 to 1.02f, 31 to 1f),origin) {
@@ -1486,9 +1544,6 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
             }
         }
         if (t < 16) return
-        // A plate behind the text dims whatever it covers.
-        val plate = t.ramp(30,31)
-        drawRoundRect(Color.Black.copy(.35f*plate),Offset(-43.4f,-32.8f),Size(95.4f,64.8f),CornerRadius(3f))
         brackets(-43.4f,-32.8f,52f,32f,4.5f,frost.copy(plate))
         val mark = if (decompose) teal else if (mode == StudioMode.Permission) ink else aqua
         line(mark,-37.5f,-29f,-37.5f,-23.6f,width=2.1f)
@@ -1558,15 +1613,17 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         // A small one ends the first count.
         if (t in 48..49) drawRect(aqua.copy(t.track(48 to .85f, 49 to .3f)),Offset(-39f,-21f),Size(whole/2,25f))
         val wiped = t.track(55 to 0f, 56 to .1f, 58 to .55f, 59 to 1f)
-        if (t in 56..59) drawRect(aqua.copy(.8f),Offset(-37.4f,-47.5f),Size(whole*wiped,49.8f))
+        if (t in 56..59) drawRect(lerp(aqua,Color.White,.3f).copy(.92f),Offset(-37.4f,-47.5f),Size(whole*wiped,49.8f))
         // The gauge's color takes over and turns pinker to the right.
         val light = if (values.color != null || color == frost) color else when (mode) {
             StudioMode.Eliminator -> lerp(color,Color(0xffe878ff),.55f)
-            StudioMode.Warning -> if (calm) aqua else color
-            else -> color
+            StudioMode.Warning -> if (calm) lerp(aqua,Color.White,.45f) else lerp(color,Color(0xfff05078),.4f)
+            else -> lerp(color,Color(0xfff05078),.4f)
         }
-        if (t in 60..69) drawRect(Brush.horizontalGradient(listOf(light,lerp(light,Color(0xffd250dc),if (calm) 0f else .6f)),-37.4f,whole-37.4f),
-            Offset(-37.4f,-47.5f),Size(whole,49.8f),alpha=(full+.25f)*t.track(68 to 1f, 69 to .55f, 70 to 0f))
+        // White and teal ones fade slowly, the others at once.
+        val left = if (calm) t.track(64 to 1f, 68 to .75f, 71 to .3f, 73 to 0f) else t.track(68 to 1f, 69 to .55f, 70 to .35f, 72 to 0f)
+        if (t in 60..72) drawRect(Brush.horizontalGradient(listOf(light,lerp(light,Color(0xffd250dc),if (calm) 0f else .6f)),-37.4f,whole-37.4f),
+            Offset(-37.4f,-47.5f),Size(whole,49.8f),alpha=.92f*left)
         if (t in 60..73) brackets(-39.4f,-49.5f,whole-35.4f,4.3f,7f)
     }
 

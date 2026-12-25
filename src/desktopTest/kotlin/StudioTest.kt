@@ -122,8 +122,7 @@ class StudioTest {
             val age = f-BOOT_FRAMES-OPENING
             File("build/studio-reflection-$mode-$age.png").writeBytes(bytes)
             val image = ImageIO.read(bytes.inputStream())
-            val reflection = if (mode == StudioMode.Zero) 104..110 else 135..140
-            val brightest = reflection.maxOf { image.getRGB((640+it*1280/880f).toInt(),(360-61*1280/880f).toInt()) and 255 }
+            val brightest = (135..140).maxOf { image.getRGB((640+it*1280/880f).toInt(),(360-61*1280/880f).toInt()) and 255 }
             assertEquals(age > 0,brightest > 120,"$mode $age: $brightest")
         }
     }
@@ -345,6 +344,24 @@ class StudioTest {
             for (x in listOf(0,width-side)) for (y in listOf(0,height-side)) {
                 val lit = image.getRGB(x,y,side,side,null,0,side).count { (it and 255) > 120 }
                 assertTrue(lit > side*side/100,"$width x $height at $x, $y: $lit")
+            }
+        }
+    }
+
+    @Test
+    fun combFollowsTheEnlargedReading() {
+        for ((coefficient, warm) in listOf(99.0 to false, 218.0 to true)) {
+            val at = BOOT_FRAMES+OPENING
+            render(studioModeFor(coefficient), listOf(at+45, at+55, at+62, at+80), 1920, studioValuesFor(coefficient)) { frame, png ->
+                // Beside the dial's upper left, where nothing else is drawn.
+                val image = ImageIO.read(png.inputStream())
+                val pixels = (1268..1276).flatMap { x -> (335..350).map { y -> java.awt.Color(image.getRGB(x,y)) } }
+                val lit = pixels.count { if (warm) it.red > 120 && it.red > 2*it.green else it.green > 120 && it.green > 2*it.red }
+                // The box behind the reading covers the dark plate.
+                val box = java.awt.Color(image.getRGB(1326,371))
+                assertEquals(frame == at+62, box.red > 150 && (warm || box.green > 200), "$coefficient at ${frame-at}: $box")
+                if (frame == at+55 || frame == at+62) assertTrue(lit > pixels.size/2, "$coefficient: $lit of ${pixels.size}")
+                else assertEquals(0, lit, "$coefficient at ${frame-at}")
             }
         }
     }
