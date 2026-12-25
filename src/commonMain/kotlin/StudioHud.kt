@@ -987,23 +987,10 @@ private class StudioPanel(scope: DrawScope, val scan: Scan, val now: Int, val ki
         }
         label(if (f >= unlock) "RELEASE" else "LOCK",-19f+19f*loose,-19.5f-5f*loose,10f,frost,centered=true)
         brackets(-42f+19f*loose,-28f-5f*loose,4f+19f*loose,-11f-5f*loose,3f,fine)
-        translate(19f*loose,-10f*loose) { rotate(12f,origin) { scale(.0963f,origin) { translate(-717f,-90f) {
-            val gun = listOf(paralyzer,eliminator,decomposer)[id]
-            val joined = StrokeJoin.Round
-            drawPath(gun.body,ink.copy(.45f-.27f*large),style=Fill)
-            drawPath(gun.body,ink.copy(.16f),style=Stroke(24f,join=joined))
-            drawPath(gun.lines,ink.copy(.55f),style=Stroke(4f,join=joined))
-            drawPath(gun.body,ink.copy(.8f),style=Stroke(5.5f,join=joined))
-            drawPath(gun.glow,ink.copy(.55f),style=Fill)
-            if (id == 2) {
-                // Its barrel is lit from within.
-                val lit = Color(0xffffc83a).takeIf { mode == StudioMode.Decomposer && turned > .5f } ?: ink
-                for ((from,to) in listOf(Offset(165f,210f) to Offset(303f,181f),Offset(322f,192f) to Offset(452f,160f),Offset(90f,212f) to Offset(93f,280f),Offset(208f,453f) to Offset(275f,469f))) {
-                    drawLine(lit.copy(.25f),from,to,34f,StrokeCap.Round)
-                    drawLine(lit,from,to,13f,StrokeCap.Round)
-                }
-            }
-        } } } }
+        val iconX = if (id == 2) -9f else -18f
+        translate(iconX*out,13f-9f*loose) {
+            rotate(-5f*out,origin) { scale(.91f,origin) { drawDominatorIcon(id,ink,large) } }
+        }
         val name = listOf("NON-LETHAL PARALYZER","ELIMINATOR","DECOMPOSER")[id]
         val middle = -25f+24f*loose
         // The released Paralyzer's name plate goes blank, narrows, and is typed again without NON-LETHAL.
